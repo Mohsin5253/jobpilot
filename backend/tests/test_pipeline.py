@@ -323,3 +323,22 @@ async def test_jobs_older_than_the_freshness_setting_are_hidden(authed):
     ids = [i["id"] for i in (await authed.get("/api/matches", params={"stage": "found"})).json()["items"]]
     assert old["id"] not in ids  # 22 days old, default freshness 14
     assert old["id"] in [i["id"] for i in (await authed.get("/api/matches", params={"stage": "found", "include_closed": True})).json()["items"]]
+
+
+async def test_a_run_that_keeps_crashing_the_worker_is_failed_not_retried_forever(authed):
+    from sqlalchemy import text as sql
+
+    from app.db import session_scope
+    from app.services.runs import claim_next
+
+    await _upload(authed)
+    run = (await authed.post("/api/runs")).json()
+    async with session_scope() as s:  # its worker died twice: still retried
+        await s.execute(sql("UPDATE agent_runs SET status = 'running', attempts = 2, locked_at = now() - interval '2 hours' WHERE id = :i"), {"i": run["id"]})
+    again = await claim_next("w1")
+    assert str(again.id) == run["id"] and again.attempts == 3
+    async with session_scope() as s:  # and a third time: given up, with a reason
+        await s.execute(sql("UPDATE agent_runs SET locked_at = now() - interval '2 hours' WHERE id = :i"), {"i": run["id"]})
+    assert await claim_next("w1") is None
+    r = (await authed.get(f"/api/runs/{run['id']}")).json()
+    assert r["status"] == "failed" and "3 attempts" in r["error"]

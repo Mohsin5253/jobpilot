@@ -93,7 +93,7 @@ CLAIM_SQL = text(
                -- ... and only their next one in line (a one-job Prepare first, then oldest first)
                AND NOT EXISTS (SELECT 1 FROM agent_runs b WHERE b.user_id = a.user_id AND b.id <> a.id AND b.status IN ('queued', 'resume_queued')
                                  AND ((b.trigger = 'prepare')::int, a.created_at) > ((a.trigger = 'prepare')::int, b.created_at)))
-           OR (status = 'running' AND locked_at < now() - make_interval(mins => :stale))
+           OR (status = 'running' AND locked_at < now() - make_interval(mins => :stale) AND attempts < :max_attempts)
         ORDER BY (trigger = 'prepare') DESC, created_at
         FOR UPDATE SKIP LOCKED
         LIMIT 1
@@ -107,9 +107,22 @@ CLAIM_SQL = text(
 )
 
 
+# A run whose worker died mid-run (crash, deploy, out of memory) is retried from its checkpoint; one that has
+# taken the worker down run_max_attempts times is failed instead, so it can't loop forever or block the user's queue.
+GIVE_UP_SQL = text(
+    """
+    UPDATE agent_runs SET status = 'failed', locked_by = NULL, locked_at = NULL, finished_at = now(),
+           error = 'Stopped after ' || attempts || ' attempts: the worker stopped during this run each time. Start it again, and if it fails again, check Agent runs or contact support.'
+     WHERE status = 'running' AND locked_at < now() - make_interval(mins => :stale) AND attempts >= :max_attempts
+    """
+)
+
+
 async def claim_next(worker_id: str):
+    params = {"stale": settings.run_lock_timeout_minutes, "max_attempts": settings.run_max_attempts}
     async with session_scope() as s:
-        row = (await s.execute(CLAIM_SQL, {"worker": worker_id, "stale": settings.run_lock_timeout_minutes})).first()
+        await s.execute(GIVE_UP_SQL, params)
+        row = (await s.execute(CLAIM_SQL, {"worker": worker_id, **params})).first()
         return row
 
 

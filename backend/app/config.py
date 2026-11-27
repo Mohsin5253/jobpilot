@@ -201,6 +201,7 @@ class Settings(BaseSettings):
     keep_awake: bool = True
     worker_poll_seconds: float = 2.0
     run_lock_timeout_minutes: int = 30
+    run_max_attempts: int = 3  # a run whose worker died this many times is failed, not retried forever
 
     smtp_host: str | None = None
     smtp_port: int = 587
