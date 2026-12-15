@@ -1,9 +1,6 @@
-# Render Blueprint, free tier: one API instance that also runs the agents and the scheduler, and a free
-# Postgres (pgvector is available). The Next.js frontend deploys to Vercel (see DEPLOY.md).
-#
-# Free-tier limits: the API sleeps after 15 minutes without traffic (about a minute to wake on the next visit),
-# scheduled runs don't fire while it sleeps, and Render deletes free databases after 30 days. To go always-on,
-# switch both plans to paid in the dashboard, or use render.production.yaml for launch traffic.
+# Free Render API with externally managed PostgreSQL. Set DATABASE_URL privately
+# in the API environment. Use a direct TLS connection with vector support.
+# The free API sleeps when idle, so scheduled tasks can be delayed.
 envVarGroups:
   - name: jobpilot-shared
     envVars:
@@ -83,13 +80,6 @@ envVarGroups:
       - key: SMTP_FROM
         sync: false
 
-databases:
-  - name: jobpilot-db
-    plan: free
-    region: singapore # closest Render region to India; the API must be in the same region
-    databaseName: jobpilot
-    user: jobpilot
-
 services:
   - type: web
     name: jobpilot-api
@@ -101,7 +91,7 @@ services:
     envVars:
       - fromGroup: jobpilot-shared
       - key: DATABASE_URL
-        fromDatabase: { name: jobpilot-db, property: connectionString }
+        sync: false
       # Free instances have no pre-deploy step, so migrations run on boot (one instance, so no race).
       - key: RUN_MIGRATIONS
         value: "true"
