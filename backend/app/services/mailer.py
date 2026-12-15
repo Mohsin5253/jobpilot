@@ -127,7 +127,7 @@ async def send_email(
         await asyncio.to_thread(_send_sync, sender, msg)
 
 
-async def send_as_user(user_id: uuid.UUID, to: str, subject: str, body: str, *, wait: bool = False, **kw) -> Sender:
+async def send_as_user(user_id: uuid.UUID, to: str | None, subject: str, body: str, *, wait: bool = False, **kw) -> Sender:
     """Send from the user's own mailbox. Raises MailNotConnected when they haven't connected one (or withdrew the
     'sending' consent), and SendTooSoon inside the spacing window unless wait=True (background dispatch waits)."""
     async with session_scope() as s:
@@ -147,9 +147,25 @@ async def send_as_user(user_id: uuid.UUID, to: str, subject: str, body: str, *, 
         sender = await user_sender(user_id)
         if sender is None:
             raise MailNotConnected("Reconnect your email in Settings: the saved connection can't be used any more.")
-        await send_email(to, subject, body, sender=sender, **kw)
+        await send_email(sender.from_email if to is None else to, subject, body, sender=sender, **kw)
         acct.last_sent_at = datetime.now(UTC)
     return sender
+
+
+async def send_inbox_alert(user_id: uuid.UUID, subject: str, body: str) -> bool:
+    """Opted-in match summaries have no external recipient, CC or attachments."""
+    from app.models import Profile, User
+
+    async with session_scope() as s:
+        user = await s.get(User, user_id)
+        profile = await s.scalar(select(Profile).where(Profile.user_id == user_id))
+        if not user or user.is_demo or not profile or not (profile.preferences or {}).get("email_alerts"):
+            return False
+    try:
+        await send_as_user(user_id, None, subject, body)
+    except (MailNotConnected, SendTooSoon):
+        return False
+    return True
 
 
 async def send_system_email(to: str, subject: str, body: str) -> bool:

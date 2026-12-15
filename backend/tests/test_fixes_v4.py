@@ -86,7 +86,7 @@ async def test_prepare_works_for_a_resume_without_bullets(authed):
     detail = (await authed.get(f"/api/matches/{mid}")).json()
     assert detail["tailored"] is not None and detail["drafts"], "Prepare must produce a tailored resume and a draft"
     body = next(d for d in detail["drafts"] if d["kind"] == "application")["email_body"]
-    assert "attached my resume" in body and "Backend Developer Intern" in body
+    assert "attached my resume" not in body and "Thank you" in body and "Backend Developer Intern" in body
     # The tailored resume opens with a summary aimed at this job, from the resume's own facts.
     assert "Backend Developer Intern" in detail["tailored"]["guard_report"]["summary"]
 

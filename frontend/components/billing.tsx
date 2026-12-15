@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, CalendarRange, Check, Clock, CreditCard, QrCode, Sparkles, Zap } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -165,9 +165,9 @@ function ScanToPay({ plan, onClose }: { plan: string; onClose: () => void }) {
       ) : (
         // Served from our own API (same origin): the page loads no third-party images.
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={qr.image} alt={`UPI QR code to pay ${inr(qr.amount_inr)}`} width={240} height={240} className="rounded-[var(--radius-control)] bg-white p-2" />
+        <img onError={() => setError("QR image unavailable. Retry or use checkout.")} src={qr.image} alt={`UPI QR code to pay ${inr(qr.amount_inr)}`} width={240} height={240} className="rounded-[var(--radius-control)] bg-white p-2" />
       )}
-      {qr && !expired && (
+      {qr && !error && !expired && (
         <p className="text-[12.5px] text-muted">
           Open Google Pay, PhonePe, Paytm, BHIM or any UPI app and scan. Waiting for payment… {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} left.
         </p>
@@ -210,6 +210,7 @@ export function PlansAndPayments() {
   const { data: paid } = useQuery({ queryKey: ["payments"], queryFn: () => api.get<PaidRow[]>("/payments") });
   const ask = useProInterest();
   const [busy, setBusy] = useState<string | null>(null);
+  const closeScan = useCallback(() => setScan(null), []);
   const [scan, setScan] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [showTiers, setShowTiers] = useState(false);
@@ -363,6 +364,8 @@ export function PlansAndPayments() {
                   <Sparkles className="mt-0.5 size-4 shrink-0 text-cobalt-text" /> Best for: {t.bestFor}
                 </li>
               </ul>
+              {demo && <p className="mt-4 flex items-center gap-2 text-sm text-muted"><QrCode className="size-5 shrink-0" />Sign in with a personal account to generate a UPI payment QR.</p>}
+              {!cfg.enabled && !demo && <p role="status">UPI QR and checkout are currently unavailable.</p>}
               {cfg.enabled && !demo && (
                 <div className="mt-auto space-y-2 pt-5">
                   {t.id === "monthly" ? (
@@ -384,7 +387,7 @@ export function PlansAndPayments() {
                       </Button>
                     </>
                   )}
-                  {scan === qrPlan && <ScanToPay plan={qrPlan} onClose={() => setScan(null)} />}
+                  {scan === qrPlan && <ScanToPay plan={qrPlan} onClose={closeScan} />}
                 </div>
               )}
             </div>

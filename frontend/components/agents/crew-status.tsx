@@ -48,19 +48,10 @@ const FINISHED_MS = 2600;
 const IDLE_MS = 1400;
 
 /**
- * The demo run plays the real run's parallel lanes (see backend agents/graph.py): the Researcher works alongside the
- * Scout → Verifier → Matcher lane; then the Interviewer, the Tailor and the Tracker run together; then Outreach,
- * your approval and Dispatch. `lead` is the main-lane agent each phase is captioned by.
+ * Keep the demo in the same sequence as the checkpointed pipeline.
  */
-const DEMO_PHASES: { lead: CrewKey; running: CrewKey[] }[] = [
-  { lead: "scout", running: ["researcher", "scout"] },
-  { lead: "verifier", running: ["researcher", "verifier"] },
-  { lead: "matcher", running: ["researcher", "matcher"] },
-  { lead: "tailor", running: ["interviewer", "tailor", "tracker"] },
-  { lead: "outreach", running: ["outreach"] },
-  { lead: "you", running: ["you"] },
-  { lead: "dispatch", running: ["dispatch"] },
-];
+const phases: CrewKey[] = ["researcher", "scout", "verifier", "matcher", "interviewer", "tailor", "outreach", "tracker", "you", "dispatch"];
+const DEMO_PHASES = phases.map((lead) => ({ lead, running: [lead] }));
 
 /**
  * The landing page's demo run, on a loop; every character on the page plays along.

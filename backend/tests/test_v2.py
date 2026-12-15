@@ -55,7 +55,7 @@ async def test_registration_needs_consent_and_records_it(client):
 
 # ---------- proof of skills ----------
 
-GH_USER = {"login": "aarav", "html_url": "https://github.com/aarav", "bio": "ML student · jobpilot-abc123", "followers": 4, "created_at": "2023-01-02T00:00:00Z"}
+GH_USER = {"id": 121, "login": "aarav", "html_url": "https://github.com/aarav", "bio": "ML student · jobpilot-abc123", "followers": 4, "created_at": "2023-01-02T00:00:00Z"}
 GH_REPOS = [
     {"name": "rag-search", "html_url": "https://github.com/aarav/rag-search", "description": "RAG search with FastAPI", "language": "Python", "stargazers_count": 12,
      "topics": ["llm", "fastapi"], "pushed_at": datetime.now(UTC).isoformat(), "fork": False},
@@ -285,3 +285,58 @@ async def test_consent_rows_are_kept_when_withdrawn(authed):
     async with session_scope() as s:
         rows = (await s.execute(select(Consent).where(Consent.purpose == "whatsapp"))).scalars().all()
     assert len(rows) == 1 and rows[0].withdrawn_at is not None
+
+
+@respx.mock
+async def test_github_oauth_session_and_public_sync(authed, monkeypatch):
+    from urllib.parse import urlparse, parse_qs
+
+    monkeypatch.setattr(settings, "github_client_id", "test")
+    monkeypatch.setattr(settings, "github_client_secret", "local-test")
+    monkeypatch.setattr(settings, "cookie_secure", False)
+    path = "/api/evidence/github/"
+    start = await authed.get(path + "start")
+    params = parse_qs(urlparse(start.headers["location"]).query)
+    assert params["code_challenge_method"] == ["S256"]
+    callback = path + "callback"
+    bad = await authed.get(callback, params={"code": "test", "state": "invalid"})
+    assert bad.headers["location"].endswith("github=failed")
+    start = await authed.get(path + "start")
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    respx.post("https://github.com/login/oauth/access_token").respond(200, json={"access_token": "transient"})
+    respx.get("https://api.github.com/user").respond(200, json=GH_USER)
+    respx.get("https://api.github.com/users/aarav").respond(200, json=GH_USER)
+    respx.get("https://api.github.com/users/aarav/repos").respond(200, json=GH_REPOS)
+    result = await authed.get(callback, params={"code": "test", "state": state})
+    assert result.headers["location"].endswith("github=connected")
+    synced = await authed.put(path.rstrip("/"), json={"handle": "https://github.com/aarav?tab=repositories"})
+    assert synced.json()["github"]["verified"] and "transient" not in synced.text
+
+
+def test_search_and_factual_exports():
+    from io import BytesIO
+    from types import SimpleNamespace
+    from docx import Document
+    from pypdf import PdfReader
+    from app.agents.outreach import referral_template, template_draft
+    from app.schemas import ResumeData, Preferences
+    from app.services.resume_doc import build, render_docx, render_pdf
+    from app.sources.base import is_relevant
+
+    job = Posting("test", "1", "Example", "Backend Intern", "Bengaluru", description="Python and Kubernetes")
+    assert is_relevant(job, Preferences(keywords=["internship"], locations=["Bangalore"]))
+    job.skills = []
+    match = SimpleNamespace(job=job, strengths=[], tailored=None)
+    resume = ResumeData(name="Alex", skills=["Excel", "Python"], projects=[
+        {"name": "Report", "bullets": ["Built dashboards"]},
+        {"name": "Service", "bullets": ["Created documentation", "Built APIs with Python"]}])
+    doc = build(resume, match)
+    assert doc.projects[0].bullets[0] == "Built APIs with Python" and doc.key_skills == ["Python"]
+    pdf = " ".join(p.extract_text() for p in PdfReader(BytesIO(render_pdf(doc))).pages)
+    word = " ".join(p.text for p in Document(BytesIO(render_docx(doc))).paragraphs)
+    for text in (pdf, word):
+        assert "Kubernetes" not in text and "Python" in text and text.index("Service") < text.index("Report")
+    for fn in (template_draft, referral_template):
+        draft = fn(resume, match, [{"rewritten": "False result", "declined": True}], None)
+        assert "False result" not in draft.email_body and "Example" in draft.email_body
+        assert "student" not in draft.email_body and "ML" not in draft.linkedin_note

@@ -26,12 +26,12 @@ const WORKING_LINES: Record<string, string> = {
 };
 const NAME = (k: string) => k[0].toUpperCase() + k.slice(1);
 
-/** The crew works in parallel lanes, so several agents can be running at once. */
+/** Older runs can report multiple active steps. */
 function workingLine(run: Run): string {
   const running = (run.steps ?? []).filter((s) => s.status === "running").map((s) => s.agent);
   if (running.length > 1) {
     const names = running.map(NAME);
-    return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are working in parallel. Each starts as soon as what it needs is ready.`;
+    return `${names.slice(0, -1).join(", ")} and ${names.at(-1)} have active steps.`;
   }
   return WORKING_LINES[running[0] ?? run.current_step ?? ""] ?? "The crew is working on it.";
 }

@@ -59,9 +59,13 @@ export default function ProofPage() {
 
       <div className="grid gap-6 xl:grid-cols-[1fr_1.15fr] [&>*]:min-w-0">
         <div className="space-y-6">
-          <Card>
+          <Card id="github">
             <CardHeader icon={<Github className="size-4" />} title="GitHub" description="Public repos, languages and recent activity, read from GitHub’s official API." />
             <div className="space-y-4 p-5">
+              {typeof window !== "undefined" && new URLSearchParams(window.location.search).get("github") === "failed" &&
+                <p role="alert">GitHub verification didn’t finish. Retry or use your public profile and bio code.</p>}
+              {demo ? <p>Sign in with a personal account to connect GitHub. Demo accounts cannot link identities.</p> :
+                ev.github_oauth && <a className="text-accent underline" href="/api/evidence/github/start">Verify with GitHub →</a>}
               {ev.github ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-card)] border border-border px-4 py-3">
                   <div>
@@ -70,13 +74,14 @@ export default function ProofPage() {
                       {ev.github.public_repos} repos · {ev.github.stars} stars · {ev.github.verified ? "ownership verified" : "not verified yet"}
                     </div>
                   </div>
+                  <Button size="sm" disabled={demo} loading={linkGh.isPending} onClick={() => linkGh.mutate(ev.github!.username)}>Sync</Button>
                   <Button size="sm" variant="ghost" onClick={() => unlink.mutate("github")} disabled={demo}>
                     Unlink
                   </Button>
                 </div>
               ) : (
                 <form onSubmit={(e) => (e.preventDefault(), linkGh.mutate(gh))} className="flex gap-2">
-                  <Input value={gh} onChange={(e) => setGh(e.target.value)} placeholder="your-github-username" disabled={demo} />
+                  <Input value={gh} onChange={(e) => setGh(e.target.value)} placeholder="Username or GitHub profile URL" disabled={demo} />
                   <Button type="submit" variant="primary" loading={linkGh.isPending} disabled={demo || !gh.trim()}>
                     Link
                   </Button>

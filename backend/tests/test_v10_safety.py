@@ -422,3 +422,19 @@ async def test_ai_scored_features_repeat_exactly_for_the_same_input(monkeypatch)
     job.description += " Also Docker."
     await review_fit(job, '{"skills": ["Python"]}', CallContext())
     assert len(calls) == 2  # a changed posting is a new question
+
+
+async def test_match_alert_only_to_connected_inbox_after_opt_in(authed, outbox):
+    from app.services.mailer import send_inbox_alert
+
+    await _setup(authed)
+    async with session_scope() as s:
+        profile = (await s.execute(select(Profile))).scalar_one()
+        uid = profile.user_id
+    assert not await send_inbox_alert(uid, "New matches", "Example")
+    assert (await authed.put("/api/profile", json={"preferences": {"email_alerts": True}})).status_code == 200
+    assert await send_inbox_alert(uid, "New matches", "Example")
+    assert [m["to"] for m in outbox] == ["aarav@gmail.com"]
+    assert (await authed.put("/api/consents/sending", json={"granted": False})).status_code == 200
+    assert not await send_inbox_alert(uid, "New matches", "Example")
+    assert len(outbox) == 1

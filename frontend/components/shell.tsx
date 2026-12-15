@@ -100,7 +100,7 @@ const THEMES = [
 
 const count = (item: NavItem, o?: Overview) => (item.badge === "approvals" ? (o?.pending_approvals ?? 0) : item.badge === "questions" ? (o?.open_questions ?? 0) : 0);
 
-/* ───────────────────────── Run agents ───────────────────────── */
+/* ───────────────────────── Search jobs ───────────────────────── */
 
 function useRunControl() {
   const { data: overview } = useOverview();
@@ -121,7 +121,7 @@ function useRunControl() {
   };
 }
 
-/** The one primary action. `compact` is the top-bar size: "Run" on tablets, "Run agents" from 1024px. */
+/** The one primary action. `compact` is the top-bar size: "Run" on tablets, "Search jobs" from 1024px. */
 export function RunButton({ compact = false }: { compact?: boolean }) {
   const run = useRunControl();
   return (
@@ -131,7 +131,7 @@ export function RunButton({ compact = false }: { compact?: boolean }) {
       loading={run.pending}
       disabled={run.disabled}
       title={run.reason}
-      aria-label={run.active ? `Agents running: ${run.stepLabel}` : "Run agents"}
+      aria-label={run.active ? `Agents running: ${run.stepLabel}` : "Search jobs"}
       className={cn(compact ? "lg:min-w-32" : "min-w-32")}
     >
       {run.active ? (
@@ -152,10 +152,10 @@ export function RunButton({ compact = false }: { compact?: boolean }) {
           {compact ? (
             <>
               <span className="lg:hidden">Run</span>
-              <span className="hidden lg:inline">Run agents</span>
+              <span className="hidden lg:inline">Search jobs</span>
             </>
           ) : (
-            "Run agents"
+            "Search jobs"
           )}
         </>
       )}
@@ -172,14 +172,14 @@ function RunFab() {
       onClick={run.start}
       disabled={run.disabled || run.pending}
       title={run.reason}
-      aria-label={run.active ? `Agents running: ${run.stepLabel}` : "Run agents"}
+      aria-label={run.active ? `Agents running: ${run.stepLabel}` : "Search jobs"}
       className={cn(
         "fixed right-4 bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 flex h-14 items-center gap-2 rounded-full bg-cobalt px-5 text-[14px] font-semibold text-on-cobalt shadow-[var(--shadow-2),0_8px_24px_-8px_var(--cobalt)] transition-[transform,background-color] duration-[var(--dur-fast)] active:scale-95 disabled:opacity-60 md:hidden",
         !run.disabled && "hover:bg-cobalt-hover",
       )}
     >
       {run.active || run.pending ? <span className="size-2.5 animate-pulse-soft rounded-full bg-[var(--on-cobalt)]" /> : <Play className="size-4 fill-current" />}
-      {run.active ? run.stepLabel : "Run agents"}
+      {run.active ? run.stepLabel : "Search jobs"}
     </button>
   );
 }

@@ -17,7 +17,7 @@ import { Field, Input, Switch } from "@/components/ui/input";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { TagInput } from "@/components/ui/tag-input";
 import { api } from "@/lib/api";
-import { isActive, useConfig, useOverview, useProfile, useResearch, useResearchNow, useSaveProfile } from "@/lib/queries";
+import { isActive, useConfig, useOverview, useProfile, useResearch, useResearchNow, useStartRun, useSaveProfile } from "@/lib/queries";
 import { ago } from "@/lib/utils";
 import type { Preferences } from "@/lib/types";
 
@@ -154,10 +154,10 @@ function ResearchCard({ prefs, set }: { prefs: Preferences; set: <K extends keyo
           <div>
             <div className="text-[13.5px] font-medium">Email me new matches</div>
             <div className="text-[12px] text-subtle">
-              {config?.system_mail_enabled ? "A short summary to your account email when new fits arrive" : "Email alerts aren’t set up on this server yet. In-app and desktop alerts work without them."}
+              {config?.system_mail_enabled ? "A short summary to your account email when new fits arrive" : config?.smtp_enabled ? "Summaries go only to your connected mailbox. Sending consent must stay enabled." : <><a href="#mail" className="text-accent underline">Connect a mailbox</a> to deliver alerts. You can save this preference now.</>}
             </div>
           </div>
-          <Switch checked={prefs.email_alerts && !!config?.system_mail_enabled} onChange={(v) => config?.system_mail_enabled && set("email_alerts", v)} label="Email alerts" />
+          <Switch checked={prefs.email_alerts} onChange={(v) => set("email_alerts", v)} label="Email alerts" />
         </div>
         {!!research?.added.length && (
           <div>
@@ -181,6 +181,8 @@ function ResearchCard({ prefs, set }: { prefs: Preferences; set: <K extends keyo
 function PreferencesCard() {
   const { data: p } = useProfile();
   const save = useSaveProfile();
+  const run = useStartRun();
+  const { data: overview } = useOverview();
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   useEffect(() => {
     if (p) setPrefs(p.preferences);
@@ -300,7 +302,11 @@ function PreferencesCard() {
         </div>
       </Card>
 
-      <div className="sticky bottom-4 flex justify-end">
+      <div className="sticky bottom-24 md:bottom-4 flex gap-2 flex-wrap justify-end">
+        {p.has_resume && <Button disabled={isActive(overview?.last_run) || save.isPending} loading={run.isPending}
+          onClick={() => dirty ? save.mutate({ preferences: prefs }, { onSuccess: () => run.mutate() }) : run.mutate()}>
+          {dirty ? "Save & search jobs" : "Search jobs"}
+        </Button>}
         <Button variant="primary" size="lg" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate({ preferences: prefs })} className="shadow-xl">
           Save preferences
         </Button>
@@ -334,7 +340,8 @@ export default function SettingsPage() {
       <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0" id="resume">
         <div className="space-y-6">
           <ResumeCard />
-          <MailCard />
+          <Link href="/proof#github" className="block rounded-xl border border-border p-4 font-medium text-accent">Connect GitHub or sync public repositories →</Link>
+          <div id="mail"><MailCard /></div>
           <QuotaCard />
           <LanguageCard />
           <WhatsAppCard />

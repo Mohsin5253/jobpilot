@@ -52,9 +52,17 @@ class TailoredDoc:
 
 def build(resume: ResumeData, match: JobMatch | None) -> TailoredDoc:
     job = match.job if match else None
-    wanted = {s.lower() for s in ([*(job.skills or []), *match.strengths] if match else [])}
-    key = [s for s in resume.skills if s.lower() in wanted]
-    other = [s for s in resume.skills if s.lower() not in wanted]
+    from app.skills import canonicalize, extract_skills, group_skills
+
+    def norm(skill: str) -> str:
+        return canonicalize(skill).casefold()
+
+    wanted = {norm(s) for s in [*(job.skills or []), *match.strengths, *extract_skills(job.description or "")]} if match else set()
+    key = [s for s in resume.skills if norm(s) in wanted]
+    other = [s for s in resume.skills if norm(s) not in wanted]
+
+    def relevance(text: str) -> int:
+        return len(wanted.intersection(norm(x) for x in extract_skills(text))) if wanted else 0
 
     rewrites: dict[str, str] = {}
     if match and match.tailored:
@@ -63,7 +71,7 @@ def build(resume: ResumeData, match: JobMatch | None) -> TailoredDoc:
 
     def ordered(prefix: str, bullets: list[str]) -> list[str]:
         ids = [f"{prefix}.b{j}" for j in range(len(bullets))]
-        ids.sort(key=lambda i: priority.index(i) if i in priority else len(priority))
+        ids.sort(key=lambda i: priority.index(i) if i in priority else len(priority) - relevance(bullets[int(i.rsplit("b", 1)[1])]) / (len(wanted) + 1))
         return [rewrites.get(i, bullets[int(i.rsplit("b", 1)[1])]) for i in ids]
 
     def span(a: str, b: str) -> str:
@@ -81,7 +89,7 @@ def build(resume: ResumeData, match: JobMatch | None) -> TailoredDoc:
     ]
     projects = [Section(heading=p.name, bullets=ordered(f"proj{i}", p.bullets), tech=", ".join(p.tech)) for i, p in enumerate(resume.projects)]
     # Projects with tailored bullets go first.
-    projects.sort(key=lambda sec: 0 if any(b in rewrites.values() for b in sec.bullets) else 1)
+    projects.sort(key=lambda sec: (not any(b in rewrites.values() for b in sec.bullets), -relevance(" ".join([sec.tech, *sec.bullets]))))
     additional = [rewrites.get(f"add{i}", f"{a.skill}: {a.details}") for i, a in enumerate(resume.additional) if a.details.strip()]
     education = [" · ".join(x for x in (e.degree, e.school, span(e.start, e.end), e.details.replace("\n", "; ")) if x) for e in resume.education]
     education_items = [
@@ -92,7 +100,6 @@ def build(resume: ResumeData, match: JobMatch | None) -> TailoredDoc:
     # For a job, the skills it asks for come first in each group, and every skill is printed (a recruiter's ATS
     # searches the file's text). Without a job, skills the resume's own groups leave out are listed only if
     # nothing else shows them, so the block stays as the student wrote it.
-    from app.skills import canonicalize, group_skills
 
     groups: list[tuple[str, list[str]]] = []
     if resume.skill_groups:
@@ -113,9 +120,9 @@ def build(resume: ResumeData, match: JobMatch | None) -> TailoredDoc:
     elif resume.skills:
         groups = group_skills(resume.skills)
     if match:
-        rank = {w: i for i, w in enumerate(x.lower() for x in key)}
-        groups = [(name, sorted(items, key=lambda x: rank.get(x.lower(), len(rank)))) for name, items in groups]
-        groups.sort(key=lambda g: min((rank.get(x.lower(), len(rank)) for x in g[1]), default=len(rank)))
+        rank = {w: i for i, w in enumerate(norm(x) for x in key)}
+        groups = [(name, sorted(items, key=lambda x: rank.get(norm(x), len(rank)))) for name, items in groups]
+        groups.sort(key=lambda g: min((rank.get(norm(x), len(rank)) for x in g[1]), default=len(rank)))
 
     return TailoredDoc(
         name=resume.name or "Resume",

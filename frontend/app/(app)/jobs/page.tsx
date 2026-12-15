@@ -14,8 +14,8 @@ import { Input, Switch } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { EmptyState, PageHeader, Segmented, Skeleton } from "@/components/ui/misc";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { StatusDot } from "@/components/ui/status-dot";
-import { useMatches } from "@/lib/queries";
+
+import { isActive, useMatches, useOverview, useProfile, useSaveProfile, useStartRun } from "@/lib/queries";
 import type { Stage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -101,7 +101,12 @@ export default function JobsPage() {
   const debouncedQ = useDebounced(q);
   const debouncedMin = useDebounced(minScore, 150);
 
-  const { data, isLoading, isFetching } = useMatches({
+  const { data: profile } = useProfile();
+  const { data: overview } = useOverview();
+  const save = useSaveProfile();
+  const search = useStartRun();
+  const run = overview?.last_run;
+  const { data, isLoading, isFetching, refetch, isError } = useMatches({
     q: debouncedQ || undefined,
     stage: STAGES.find((s) => s.value === stage)?.stages,
     min_score: debouncedMin,
@@ -110,6 +115,28 @@ export default function JobsPage() {
     sort,
     limit: 200,
   });
+  useEffect(() => {
+    if (!run?.id) return;
+    void refetch();
+    if (!isActive(run)) return;
+    const timer = setInterval(() => void refetch(), 5000);
+    return () => clearInterval(timer);
+  }, [run?.id, run?.status, refetch]);
+
+  function searchBoards() {
+    if (!profile || !q.trim()) return;
+    const preferences = { ...profile.preferences, keywords: [q.trim()] };
+    save.mutate({ preferences }, { onSuccess: () => {
+      setQ("");
+      setStage("all");
+      setSort("recent");
+      setMinScore(0);
+      setRemoteOnly(false);
+      setTrack("all");
+      search.mutate();
+    } });
+  }
+
   const filtered = !!(q || minScore || stage !== "all" || remoteOnly || track !== "all");
   const active = [stage !== "all", track !== "all", minScore > 0, remoteOnly].filter(Boolean).length;
   const reset = () => (setQ(""), setStage("all"), setMinScore(0), setRemoteOnly(false), setTrack("all"));
@@ -155,7 +182,7 @@ export default function JobsPage() {
       <PageHeader
         title="Matches"
         description={data ? `${data.total} live jobs scored against your resume. Updates every minute.` : "Every job Scout found, scored and explained."}
-        action={<StatusDot status={isFetching ? "running" : "done"} label={isFetching ? "Checking for new jobs…" : "Live"} />}
+        action={<RunButton />}
       />
 
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
@@ -166,10 +193,11 @@ export default function JobsPage() {
 
         <div className="min-w-0 space-y-4">
           <GovPortals />
+          {isError && <p role="alert">Couldn’t load matches. <button className="underline" onClick={() => refetch()}>Retry</button></p>}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 flex-1 basis-56">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-text-3" aria-hidden />
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, company, location" className="h-11 pl-9 md:h-9" aria-label="Search matches" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter matches by role, company or location" className="h-11 pl-9 md:h-9" aria-label="Search matches" />
             </div>
             <Button className="h-11 lg:hidden" onClick={() => setFiltersOpen(true)}>
               <SlidersHorizontal /> Filters{active ? <span className="num rounded-full bg-cobalt px-1.5 text-[11px] text-on-cobalt">{active}</span> : null}
@@ -192,6 +220,12 @@ export default function JobsPage() {
             />
           </div>
 
+          {q.trim() && profile?.has_resume && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
+              <span>Use this as your new search keyword? This replaces saved keywords and keeps your location and career filters.</span>
+              <Button onClick={searchBoards} disabled={isActive(run)} loading={save.isPending || search.isPending}>Save keyword & search boards</Button>
+            </div>
+          )}
           <div className={cn("transition-opacity duration-[var(--dur-base)]", isFetching && !isLoading && "opacity-80")} aria-busy={isFetching}>
             {isLoading ? (
               <Skeleton agent="scout" className="min-h-80" />

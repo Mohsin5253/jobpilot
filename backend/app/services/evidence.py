@@ -37,8 +37,10 @@ def _gh_headers() -> dict:
 
 
 async def fetch_github(client: httpx.AsyncClient, username: str) -> dict:
-    username = username.strip().removeprefix("https://github.com/").removeprefix("github.com/").strip("/@ ")
-    if not username or "/" in username:
+    import re
+    username = re.sub(r"^(?:https?://)?(?:www\.)?github\.com/", "", username.strip(), flags=re.I)
+    username = username.split("?", 1)[0].split("#", 1)[0].rstrip("/").removeprefix("@")
+    if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?", username):
         raise EvidenceError("Enter your GitHub username, e.g. aarav-mehta")
     r = await client.get(f"{GITHUB}/users/{username}", headers=_gh_headers(), timeout=15)
     if r.status_code == 404:
@@ -49,7 +51,7 @@ async def fetch_github(client: httpx.AsyncClient, username: str) -> dict:
     user = r.json()
     rr = await client.get(f"{GITHUB}/users/{username}/repos", params={"per_page": 100, "sort": "pushed", "type": "owner"}, headers=_gh_headers(), timeout=15)
     rr.raise_for_status()
-    repos = [x for x in rr.json() if not x.get("fork") and not x.get("archived")]
+    repos = [x for x in rr.json() if not x.get("private") and not x.get("fork") and not x.get("archived")]
     languages: dict[str, int] = {}
     for x in repos:
         if x.get("language"):
@@ -58,6 +60,7 @@ async def fetch_github(client: httpx.AsyncClient, username: str) -> dict:
     active = sum(1 for x in repos if x.get("pushed_at") and datetime.fromisoformat(x["pushed_at"].replace("Z", "+00:00")) >= since)
     top = sorted(repos, key=lambda x: (x.get("stargazers_count", 0), x.get("pushed_at") or ""), reverse=True)[:6]
     return {
+        "account_id": user.get("id"),
         "username": user.get("login", username),
         "url": user.get("html_url", f"https://github.com/{username}"),
         "name": user.get("name") or "",

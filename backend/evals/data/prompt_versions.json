@@ -1,8 +1,8 @@
 {
   "app.agents.interviewer.SYSTEM": "d297aa943bc9",
   "app.agents.matcher.REVIEW_SYSTEM": "4da79c4577d3",
-  "app.agents.outreach.REFERRAL_SYSTEM": "0c3574070a67",
-  "app.agents.outreach.SYSTEM": "df5c4282c8ec",
+  "app.agents.outreach.REFERRAL_SYSTEM": "3cb693134ea4",
+  "app.agents.outreach.SYSTEM": "92e4968be932",
   "app.agents.researcher.SYSTEM": "f0ce7ea86d61",
   "app.agents.tailor.SUMMARY_SYSTEM": "902eb1abf3ec",
   "app.agents.tailor.SYSTEM": "6ae46ede0e87",

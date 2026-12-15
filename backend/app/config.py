@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     extension_origin_regex: str = r"chrome-extension://[a-p]{32}"  # the Chrome autofill extension calls the API directly
 
     # Proof-of-skills pack (official public APIs). A token raises GitHub's limit from 60 to 5,000 requests / hour.
+    github_client_id: str | None = None
+    github_client_secret: str | None = None
     github_token: str | None = None
     evidence_cache_hours: int = 24
 

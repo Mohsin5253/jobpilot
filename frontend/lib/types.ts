@@ -364,6 +364,7 @@ export interface Evidence {
   github: GithubEvidence | null;
   codeforces: CodeforcesEvidence | null;
   items: EvidenceItem[];
+  github_oauth?: boolean;
   verify_code: string | null;
   skills: string[];
   public: boolean;

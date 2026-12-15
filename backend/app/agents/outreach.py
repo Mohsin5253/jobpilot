@@ -29,7 +29,7 @@ class OutreachOutput(BaseModel):
     linkedin_note: str = Field(description="Connection note under 300 characters")
 
 
-SYSTEM = """You write short, specific cold outreach for an internship or entry-level candidate.
+SYSTEM = """Write a courteous, specific application email under 100 words. Thank the reader for their time. Never assume student status, recent work or an attachment.
 Email: 4-5 lines. Line 1 says who they are and which role. Lines 2-3 cite one or two concrete things
 from the candidate's own experience that match the role. Final line asks for a quick chat or how to
 apply. Sign off with the candidate's first name. No flattery, no buzzwords, no "I hope this finds you well".
@@ -40,10 +40,10 @@ could point the candidate to the right team. Do not claim to know anything about
 papers or projects of theirs) beyond their name and role. Otherwise greet the company's hiring team."""
 
 
-REFERRAL_SYSTEM = """You write a short, polite referral request from a student to an employee at a company.
-4 lines at most. Say who the student is (degree, college) and which role they are applying for. Cite one
+REFERRAL_SYSTEM = """You write a short, polite referral request from a candidate to an employee at a company.
+4 lines at most. Say who the candidate is (education only if provided) and which role they are applying for. Cite one
 concrete, relevant thing from their own experience. Ask whether the person would be open to referring them,
-or pointing them to the right person, and offer to share the resume. No flattery, no pressure, nothing
+if comfortable after reviewing the resume. Offer to share it and thank them. No flattery, no pressure, nothing
 invented, no claims about the recipient. Sign off with the candidate's first name. Also give a LinkedIn
 version under 300 characters."""
 
@@ -89,45 +89,47 @@ def greeting(job, recipient: CompanyContact | None) -> str:
     return f"Hi {job.company} team,"
 
 
+def _usable(bullets: list[dict]) -> list[dict]:
+    return [b for b in bullets if not (b.get("declined") or b.get("reverted")) and b.get("rewritten", "").strip()]
+
+
+def _evidence(bullets: list[dict]) -> list[str]:
+    proof = next((b["rewritten"].strip() for b in _usable(bullets) if len(b["rewritten"]) <= 240), "")
+    return [f'One example from my resume: “{proof}”'] if proof else []
+
+
 def template_draft(resume: ResumeData, match: JobMatch, bullets: list[dict], recipient: CompanyContact | None = None) -> OutreachOutput:
     job, name = match.job, _first_name(resume)
-    edu = resume.education[0] if resume.education else None
-    school = (f"{edu.degree} student at {edu.school}" if edu and edu.degree else edu.school) if edu else ""
-    strengths = ", ".join(match.strengths[:3])
-    proof = bullets[0]["rewritten"].rstrip(".") if bullets else ""
     lines = [
         greeting(job, recipient),
         "",
-        f"I'm {resume.name or name}{f' ({school})' if school else ''}, and I'd love to be considered for the {job.title} role.",
+        f"I'm writing to apply for the {job.title} role at {job.company}.",
+        *_evidence(bullets),
     ]
-    if strengths:
-        lines.append(f"I work with {strengths}" + (f", most recently: {proof[0].lower() + proof[1:]}." if proof else "."))
     url = _proof_url(resume, _industry(job))
     if url:
         lines.append(f"You can see my work here: {url}")
     lines += [
-        "I've attached my resume, tailored for this role.",
-        f"I'd appreciate a quick chat about how I could contribute to {job.company}'s team.",
         "",
-        "Thanks,",
-        name,
+        "Would you be open to a brief conversation about the role?",
+        "Thank you for your time and consideration.",
+        "",
+        "Best regards,",
+        resume.name or name,
     ]
-    note = f"Hi! I'm {name}, interested in the {job.title} role at {job.company}. I work with {strengths or 'Python and ML'} and would love to connect."
+    note = f"Hi! I'm {name}, interested in the {job.title} role at {job.company}. Would you be open to connecting? Thank you for your time."
     return OutreachOutput(subject=f"{job.title} — {resume.name or name}"[:70], email_body="\n".join(lines), linkedin_note=note[:300])
 
 
 def referral_template(resume: ResumeData, match: JobMatch, bullets: list[dict], person: CompanyContact | None) -> OutreachOutput:
     job, name = match.job, _first_name(resume)
-    edu = resume.education[0] if resume.education else None
-    who = f"{edu.degree} student at {edu.school}" if edu and edu.degree and edu.school else "a student"
-    proof = bullets[0]["rewritten"].rstrip(".") if bullets else ""
     hello = f"Hi {person.first_name}," if person and person.first_name else "Hi,"
     body = [
         hello,
         "",
-        f"I'm {resume.name or name}, {who}, and I'm applying for the {job.title} role at {job.company}.",
-        *([f"Most relevant to it: {proof[0].lower() + proof[1:]}."] if proof else []),
-        "Would you be open to referring me, or pointing me to the right person? I'm happy to share my resume.",
+        f"I'm {resume.name or name}, and I'm applying for the {job.title} role at {job.company}.",
+        *_evidence(bullets),
+        "I’d be happy to share my resume. If you feel my experience fits the role, would you be comfortable referring me? I completely understand if that isn’t possible.",
         "",
         "Thank you,",
         name,
@@ -137,7 +139,7 @@ def referral_template(resume: ResumeData, match: JobMatch, bullets: list[dict], 
 
 
 async def referral_one(match: JobMatch, resume: ResumeData, resume_text: str, ctx: CallContext, person: CompanyContact | None) -> OutreachOutput:
-    bullets = (match.tailored.bullets if match.tailored else []) or []
+    bullets = _usable((match.tailored.bullets if match.tailored else []) or [])
     job = match.job
     to = f"Recipient: {person.first_name}, {person.position or 'employee'} at {job.company}\n" if person and person.first_name else f"Recipient: an alum or employee at {job.company} (name unknown)\n"
     try:
@@ -176,7 +178,7 @@ def with_proof(body: str, proof_url: str | None) -> str:
 
 
 async def draft_one(match: JobMatch, resume: ResumeData, resume_text: str, ctx: CallContext, recipient: CompanyContact | None = None) -> OutreachOutput:
-    bullets = (match.tailored.bullets if match.tailored else []) or []
+    bullets = _usable((match.tailored.bullets if match.tailored else []) or [])
     job = match.job
     to_line = (
         f"Recipient: {recipient.first_name} {recipient.last_name}, {recipient.position or 'senior team member'} at {job.company}\n"
@@ -194,7 +196,6 @@ async def draft_one(match: JobMatch, resume: ResumeData, resume_text: str, ctx: 
                 to_line
                 + f"Field norms for this email: {OUTREACH_NORMS.get(industry, OUTREACH_NORMS['software'])}\n"
                 + (f"Proof-of-work link to include: {url}\n" if url else "")
-                + "Mention that the resume (tailored for this role) is attached.\n"
                 + f"Candidate: {resume.name}\n"
                 f"Education: {'; '.join(f'{e.degree} {e.school}'.strip() for e in resume.education) or 'n/a'}\n"
                 f"Relevant experience (already tailored, factual):\n"

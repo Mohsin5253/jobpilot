@@ -43,7 +43,21 @@ async def shared_candidates(user_id: uuid.UUID, prefs, profile_vec: list[float],
         rows = (
             await s.execute(select(Job).where(*filters).order_by(Job.embedding.cosine_distance(profile_vec)).limit(settings.scout_candidates * 4))
         ).scalars().all()
-    keep = [j for j in rows if is_relevant(job_as_posting(j), prefs, now)]
+        keep = [j for j in rows if is_relevant(job_as_posting(j), prefs, now)]
+        if len(keep) < settings.scout_candidates:
+            # HNSW post-filtering can exhaust its window on seen or inaccessible jobs.
+            # Page through exact distances, retaining the same tenant and freshness rules.
+            exact = select(Job).where(*filters).order_by(Job.embedding.cosine_distance(profile_vec) + 0.0, Job.id)
+            keep = []
+            stream = await s.stream_scalars(exact.execution_options(yield_per=100))
+            try:
+                async for job in stream:
+                    if is_relevant(job_as_posting(job), prefs, now):
+                        keep.append(job)
+                        if len(keep) >= settings.scout_candidates:
+                            break
+            finally:
+                await stream.close()
     return keep[: settings.scout_candidates]
 
 
@@ -69,7 +83,7 @@ async def run_scout(state: PipelineState) -> dict:
         since = datetime.fromisoformat(cursor) if refresh and cursor else None
         jobs = await shared_candidates(uuid.UUID(state["user_id"]), prefs, profile_vec, since, now)
 
-        # The Researcher may be writing this record at the same moment (parallel lanes): re-read it under a row lock
+        # Preserve concurrent profile updates: re-read it under a row lock
         # and change only the Scout's own key, so neither overwrites the other.
         async with session_scope() as s:
             row = (await s.execute(select(Profile).where(Profile.id == profile.id).with_for_update())).scalar_one()

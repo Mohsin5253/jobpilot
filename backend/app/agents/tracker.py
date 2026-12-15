@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.agents.common import PipelineState, agent_step, bump_stats, load_profile
 from app.config import settings
-from app.services.mailer import send_system_email
+from app.services.mailer import send_system_email, send_inbox_alert
 from app.db import session_scope
 from app.models import AgentRun, Job, JobMatch, Notification, Reminder, Stage, User
 
@@ -77,8 +77,6 @@ async def follow_up_sweep(user_id: uuid.UUID | None = None) -> int:
 
 async def email_new_matches(state: PipelineState) -> int:
     """Email alert: the new matches this run found, if the user turned alerts on and SMTP is configured."""
-    if not settings.smtp_enabled:
-        return 0
     _, _, prefs = await load_profile(state["user_id"])
     if not prefs.email_alerts:
         return 0
@@ -92,12 +90,22 @@ async def email_new_matches(state: PipelineState) -> int:
                 )
             )
         ).scalars().all()
-    if not rows:
+    if not rows or user.is_demo:
         return 0
     body = "New jobs that fit your profile:\n\n" + "\n\n".join(f"• {n.title}\n  {n.body}" for n in rows)
     body += "\n\nOpen JobPilot to review the tailored resume and draft, then approve to apply."
-    sent = await send_system_email(user.email, f"JobPilot: {len(rows)} new match{'es' if len(rows) > 1 else ''}", body)
-    return len(rows) if sent else 0
+    subject = f"JobPilot: {len(rows)} new match{'es' if len(rows) > 1 else ''}"
+    from app.safety.policy import kill_switch_on
+    if await kill_switch_on():
+        return 0
+    if settings.smtp_enabled:
+        return len(rows) if await send_system_email(user.email, subject, body) else 0
+    try:
+        return len(rows) if await send_inbox_alert(user.id, subject, body) else 0
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning("Match alert delivery failed for run %s", run.id)
+    return 0
 
 
 async def run_tracker(state: PipelineState) -> dict:

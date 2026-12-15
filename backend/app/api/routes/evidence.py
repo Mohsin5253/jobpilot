@@ -1,6 +1,14 @@
 """Your proof-of-skills pack, and its public page."""
 
 import secrets
+import hashlib
+from base64 import urlsafe_b64encode
+from urllib.parse import urlencode
+
+from fastapi import Request
+from fastapi.responses import RedirectResponse
+from app.config import settings
+from app.api.routes.google_auth import make_state, read_state
 from datetime import UTC, datetime
 
 import httpx
@@ -52,6 +60,7 @@ async def _out(session, p: Profile) -> dict:
     ev = dict(p.evidence or {})
     public = bool(p.proof_slug) and await has(session, p.user_id, "public_proof")
     return {
+        "github_oauth": bool(settings.github_client_id and settings.github_client_secret),
         "github": ev.get("github"),
         "codeforces": ev.get("codeforces"),
         "items": ev.get("items", []),
@@ -84,10 +93,12 @@ async def link_github(body: HandleIn, user: RealUserDep, session: SessionDep) ->
         raise HTTPException(502, f"Couldn't reach GitHub ({type(exc).__name__})") from exc
     ev = dict(p.evidence or {})
     old = ev.get("github") or {}
-    gh["verified"] = old.get("verified", False) and old.get("username", "").lower() == gh["username"].lower()
+    same = old.get("username", "").lower() == gh["username"].lower() and old.get("account_id") == gh.get("account_id")
+    gh["verified"] = bool(same and gh.get("account_id") and old.get("verified"))
+    if not same or not ev.get("verify_code"):
+        ev["verify_code"] = new_verify_code()
     gh["verified_at"] = old.get("verified_at") if gh["verified"] else None
     ev["github"] = gh
-    ev.setdefault("verify_code", new_verify_code())
     p.evidence = ev
     await session.commit()
     return await _out(session, p)
@@ -101,8 +112,13 @@ async def verify_github(user: RealUserDep, session: SessionDep) -> dict:
     ev = dict(p.evidence or {})
     if not ev.get("github"):
         raise HTTPException(409, "Link your GitHub first")
-    async with _client() as c:
-        gh = await fetch_github(c, ev["github"]["username"])
+    try:
+        async with _client() as c:
+            gh = await fetch_github(c, ev["github"]["username"])
+    except (EvidenceError, httpx.HTTPError) as exc:
+        raise HTTPException(502, "Could not refresh GitHub. Please retry.") from exc
+    if not ev.get("verify_code") or ev["github"].get("account_id") != gh.get("account_id"):
+        raise HTTPException(409, "Sync GitHub again to get a new verification code.")
     if ev.get("verify_code", "") not in (gh.get("bio") or ""):
         raise HTTPException(400, f"Add {ev.get('verify_code')} to your GitHub bio (github.com/settings/profile), save, then try again.")
     gh["verified"], gh["verified_at"] = True, datetime.now(UTC).isoformat()
@@ -202,3 +218,58 @@ async def public_proof(slug: str, session: SessionDep) -> dict:
         for r in rows
     ]
     return view
+
+
+def _callback_url():
+    return settings.app_url.rstrip("/") + "/api/evidence/github/callback"
+
+
+def _challenge(verifier: str):
+    return urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+
+@router.get("/evidence/github/start")
+async def github_start(user: RealUserDep):
+    if not settings.github_client_id or not settings.github_client_secret:
+        raise HTTPException(503, "Use your public GitHub username instead.")
+    verifier = secrets.token_urlsafe(48)
+    challenge = _challenge(verifier)
+    params = urlencode(dict(client_id=settings.github_client_id, redirect_uri=_callback_url(),
+                            state=make_state({"github": str(user.id), "challenge": challenge}),
+                            code_challenge=challenge, code_challenge_method="S256", scope=""))
+    response = RedirectResponse("https://github.com/login/oauth/authorize?" + params, status_code=303)
+    response.set_cookie("jp_gh", verifier, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=600)
+    return response
+
+
+@router.get("/evidence/github/callback")
+async def github_callback(request: Request, user: RealUserDep, session: SessionDep, code: str = "", state: str = ""):
+    def back(status: str):
+        response = RedirectResponse(settings.app_url.rstrip("/") + "/proof?github=" + status, status_code=303)
+        response.delete_cookie("jp_gh")
+        return response
+
+    verifier = request.cookies.get("jp_gh", "")
+    data = read_state(state) if state.isascii() else None
+    if not (code and verifier and data and data.get("github") == str(user.id)
+            and data.get("challenge") == _challenge(verifier) and settings.github_client_secret):
+        return back("failed")
+    await hit("evidence", str(user.id))
+    try:
+        async with egress.client("evidence", follow_redirects=False) as c:
+            token = await c.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"},
+                                 data=dict(code=code, code_verifier=verifier, client_id=settings.github_client_id,
+                                           client_secret=settings.github_client_secret, redirect_uri=_callback_url()))
+            access = token.raise_for_status().json()["access_token"]
+            account = await c.get("https://api.github.com/user", headers={"Authorization": f"Bearer {access}"})
+            identity = account.raise_for_status().json()
+            gh = await fetch_github(c, identity["login"])
+            if not gh.get("account_id") or gh["account_id"] != identity["id"]:
+                return back("failed")
+    except (httpx.HTTPError, ValueError, KeyError, EvidenceError):
+        return back("failed")
+    profile = await _profile(session, user.id)
+    gh.update(verified=True, verified_at=datetime.now(UTC).isoformat())
+    profile.evidence = {**(profile.evidence or {}), "github": gh, "verify_code": new_verify_code()}
+    await session.commit()
+    return back("connected")

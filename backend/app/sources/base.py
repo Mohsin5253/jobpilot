@@ -188,6 +188,10 @@ def location_ok(p: Posting, prefs: Preferences) -> bool:
         elif w == "india":
             if INDIA_PLACES.search(loc):
                 return True
+        elif w in ("bangalore", "bengaluru", "gurgaon", "gurugram", "bombay", "mumbai"):
+            if any(w in pair and any(city in loc.lower() for city in pair)
+                   for pair in (("bangalore", "bengaluru"), ("gurgaon", "gurugram"), ("bombay", "mumbai"))):
+                return True
         elif w and w in loc.lower():
             return True
     return False
@@ -204,11 +208,16 @@ def is_relevant(p: Posting, prefs: Preferences, now: datetime | None = None) -> 
     if p.posted_at and now and (now - p.posted_at).days > prefs.max_age_days:
         return False
     if prefs.keywords:
-        haystack = f"{p.title}\n{p.description[:3000]}".lower()
-        return any(
-            (words := [w for w in re.findall(r"[a-z0-9+#.]+", kw.lower()) if w not in _STOP]) and all(w in haystack for w in words)
-            for kw in prefs.keywords
-        )
+        haystack = f"{p.title}\n{p.company}\n{p.location}\n{p.description[:3000]}".lower()
+        for keyword in prefs.keywords:
+            tokens = re.findall(r"[a-z0-9+#.]+", keyword.lower())
+            words = [w for w in tokens if w not in _STOP]
+            if not words and {"intern", "internship"}.intersection(tokens):
+                if re.search(r"\bintern(?:ship)?s?\b", haystack):
+                    return True
+            if words and all(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", haystack) for w in words):
+                return True
+        return False
     return True
 
 

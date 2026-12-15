@@ -21,7 +21,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AGENTS, type AgentKey } from "@/config/agents";
 import { useLiveConnected } from "@/lib/live";
-import { useDismissReminder, useInsights, useMatches, useMe, useOverview, useProfile, useReminders, useUsage } from "@/lib/queries";
+import { isActive, useDismissReminder, useInsights, useMatches, useMe, useOverview, useProfile, useReminders, useUsage } from "@/lib/queries";
 import type { Overview } from "@/lib/types";
 import { cn, ms, usd } from "@/lib/utils";
 
@@ -128,14 +128,23 @@ export default function DashboardPage() {
   const { data: me } = useMe();
   const { data: profile, isLoading: profileLoading } = useProfile();
   const { data: o, isError, refetch, isFetching } = useOverview();
-  const { data: top } = useMatches({ sort: "score", limit: 6, stage: ["found", "shortlisted", "applied", "interview", "offer"] });
-  const { data: latest } = useMatches({ sort: "recent", limit: 5, min_score: 50, stage: ["found", "shortlisted"] });
+  const { data: top, refetch: refreshTop } = useMatches({ sort: "score", limit: 6, stage: ["found", "shortlisted", "applied", "interview", "offer"] });
+  const { data: latest, isError: matchError, refetch: refreshLatest } = useMatches({ sort: "recent", limit: 5, stage: ["found", "shortlisted"] });
   const live = useLiveConnected();
   const { data: reminders } = useReminders();
   const dismiss = useDismissReminder();
 
   const firstName = (me?.name || "").split(" ")[0];
   const run = o?.last_run;
+  const active = isActive(run);
+  useEffect(() => {
+    if (!run?.id) return;
+    const update = () => { void refreshLatest(); void refreshTop(); };
+    update();
+    if (!active) return;
+    const timer = setInterval(update, 5000);
+    return () => clearInterval(timer);
+  }, [active, run?.id, run?.status, refreshLatest, refreshTop]);
   // Date and greeting depend on the viewer's clock and locale: filled in by the browser, not the server.
   const [today, setToday] = useState("");
   const [hello, setHello] = useState("Welcome");
@@ -225,6 +234,14 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 md:space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div aria-live="polite">
+          <Link href="/jobs" className="font-semibold text-accent">{latest ? latest.total + " open matches →" : "View matches →"}</Link>
+          <p className="text-sm text-muted">{matchError ? "Couldn’t load matches." : active ? "Searching and scoring jobs. Results appear as they’re ready." : run?.status === "failed" ? "Search interrupted. Retry or check run details." : latest?.items[0] ? latest.items[0].job.title + " · " + latest.items[0].job.company : "Search company boards and job feeds with your saved preferences."}</p>
+          <Link className="text-sm underline" href="/settings#research">Adjust search settings</Link>
+        </div>
+        {matchError ? <button onClick={() => refreshLatest()}>Retry loading</button> : <RunButton />}
+      </div>
       <UpgradeBanner />
       {/* Greeting row */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -318,7 +335,7 @@ export default function DashboardPage() {
             {!latest ? (
               <ListSkeleton rows={3} />
             ) : latest.items.length === 0 ? (
-              <FeedEmpty agent="scout">I’m watching company career boards and job feeds. New fits will appear here as soon as Matcher scores them.</FeedEmpty>
+              <FeedEmpty agent="scout">No open matches yet. Search jobs or broaden your location and role preferences.</FeedEmpty>
             ) : (
               <AnimatePresence initial={false}>
                 {latest.items.map((m) => (
