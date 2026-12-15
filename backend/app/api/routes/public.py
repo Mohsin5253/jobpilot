@@ -49,7 +49,7 @@ async def _compute(session) -> PublicStats:
             select(func.count())
             .select_from(OutreachDraft)
             .join(User, User.id == OutreachDraft.user_id)
-            .where(OutreachDraft.status.in_([DraftStatus.approved, DraftStatus.sent]), User.is_demo.is_(False))
+            .where(OutreachDraft.kind == "application", OutreachDraft.status.in_([DraftStatus.approved, DraftStatus.sent]), User.is_demo.is_(False))
         )
     ).scalar_one()
     runs, avg_usd = (

@@ -27,6 +27,8 @@ async def _seed():
                 s.add(m)
                 await s.flush()
                 s.add(OutreachDraft(user_id=user.id, match_id=m.id, status=st))
+                if st == "sent":
+                    s.add(OutreachDraft(user_id=user.id, match_id=m.id, kind="referral", status=st))
         await s.flush()
         jobs[2].legit_status = "suspicious"  # judged a scam after it was matched (a new match would be refused)
         s.add_all(

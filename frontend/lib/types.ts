@@ -204,6 +204,7 @@ export interface Draft {
   id: string;
   match_id: string;
   kind: "application" | "referral";
+  referral_status?: "requested" | "followed_up" | "replied" | "referred" | "declined" | null;
   run_id: string | null;
   subject: string;
   email_body: string;

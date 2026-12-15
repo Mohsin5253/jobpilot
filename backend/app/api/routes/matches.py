@@ -31,7 +31,7 @@ def to_out(m: JobMatch, has_tailored: bool = False, pending_draft: bool = False,
 
 def to_out_loaded(m: JobMatch) -> MatchOut:
     """For a match loaded with its tailored resume and drafts."""
-    status = {d.status for d in m.drafts}
+    status = {d.status for d in m.drafts if d.kind == "application"}
     return to_out(m, m.tailored is not None, DraftStatus.pending in status, DraftStatus.approved in status, DraftStatus.sent in status)
 
 
@@ -64,10 +64,10 @@ async def list_matches(
     offset: int = 0,
 ) -> MatchPage:
     has_tailored = exists().where(TailoredResume.match_id == JobMatch.id)
-    pending = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.status == DraftStatus.pending)
+    pending = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.kind == "application", OutreachDraft.status == DraftStatus.pending)
     # The tracker splits Applied into Approved (waiting in your mail app) and Sent.
-    approved = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.status == DraftStatus.approved)
-    sent = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.status == DraftStatus.sent)
+    approved = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.kind == "application", OutreachDraft.status == DraftStatus.approved)
+    sent = exists().where(OutreachDraft.match_id == JobMatch.id, OutreachDraft.kind == "application", OutreachDraft.status == DraftStatus.sent)
     base = select(JobMatch, has_tailored.label("ht"), pending.label("pd"), approved.label("ad"), sent.label("sd")).join(Job, Job.id == JobMatch.job_id).where(
         JobMatch.user_id == user.id, JobMatch.score >= min_score
     )
@@ -129,6 +129,36 @@ async def get_match(match_id: uuid.UUID, user: UserDep, session: SessionDep) -> 
         tailored=TailoredOut.model_validate(m.tailored) if m.tailored else None,
         drafts=[DraftOut.model_validate(d) for d in m.drafts],
     )
+
+
+@router.post("/{match_id}/referral", response_model=DraftOut)
+async def prepare_referral(match_id: uuid.UUID, user: UserDep, session: SessionDep) -> DraftOut:
+    from app.agents.outreach import referral_template
+    from app.api.routes.drafts import _block_scams
+
+    # Serialize requests from multiple tabs and the outreach worker on this match.
+    locked = await session.scalar(select(JobMatch.id).where(
+        JobMatch.id == match_id, JobMatch.user_id == user.id
+    ).with_for_update())
+    if locked is None:
+        raise HTTPException(404, "Match not found")
+    m = await _get(session, user.id, match_id)
+    _block_scams(m.job)
+    for draft in reversed(m.drafts):
+        if draft.kind == "referral" and draft.status in (DraftStatus.pending, DraftStatus.approved, DraftStatus.sent):
+            return DraftOut.model_validate(draft)
+    profile = await session.scalar(select(Profile).where(Profile.user_id == user.id))
+    if not profile or not profile.resume:
+        raise HTTPException(409, "Add your resume before requesting a referral")
+    bullets = [b for b in (m.tailored.bullets or []) if not b.get("declined") and not b.get("reverted")] if m.tailored else []
+    message = referral_template(ResumeData.model_validate(profile.resume), m, bullets, None)
+    draft = OutreachDraft(user_id=user.id, match_id=m.id, kind="referral", subject=message.subject,
+                          email_body=message.email_body, linkedin_note=message.linkedin_note, contact=None)
+    session.add(draft)
+    await session.flush()
+    result = DraftOut.model_validate(draft)
+    await session.commit()
+    return result
 
 
 def apply_stage(m: JobMatch, stage: str) -> None:

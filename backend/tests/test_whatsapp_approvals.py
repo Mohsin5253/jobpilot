@@ -94,3 +94,13 @@ async def test_digest_sends_approval_buttons_in_the_users_language(authed, monke
     payloads = [c["parameters"][0]["payload"] for c in body["template"]["components"] if c["type"] == "button"]
     assert [p.split(":")[1] for p in payloads] == ["approve", "edit", "skip"]
     assert "नई" in wa.t("digest", "hi", n=2, items="x", url="u") and "नवीन" in wa.t("digest", "mr", n=2, items="x", url="u")
+
+
+async def test_legacy_whatsapp_button_cannot_approve_a_referral(authed):
+    me, [draft] = await _setup()
+    async with session_scope() as s:
+        row = await s.get(OutreachDraft, draft)
+        row.kind = "referral"
+    await wa.handle_inbound(_hook("wamid.referral", wa.sign_action("approve", draft, me)))
+    async with session_scope() as s:
+        assert (await s.get(OutreachDraft, draft)).status == "pending"

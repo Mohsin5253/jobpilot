@@ -281,6 +281,7 @@ class OutreachDraft(Base):
     contact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("company_contacts.id", ondelete="SET NULL"))
     cc_email: Mapped[str | None] = mapped_column(String(320))  # the company's official hiring inbox, when To is a person
     kind: Mapped[str] = mapped_column(String(20), default="application", server_default="application")  # application | referral
+    referral_status: Mapped[str | None] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20), default=DraftStatus.pending)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

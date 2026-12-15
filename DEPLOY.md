@@ -241,3 +241,12 @@ address (`RENDER_EXTERNAL_URL`, set by Render) every 10 minutes from its schedul
 and `.github/workflows/keep-warm.yml` pings it from GitHub as a backup. If it ever sleeps anyway (after a redeploy, for
 example), the site's `/wake` route wakes it and retries the request. Staying awake uses about 720 of the 750 free
 instance hours Render gives a workspace each month.
+
+## Releasing company referrals
+
+1. Pause dispatch and drain old workers before rolling out the API. Older workers can send approved referrals automatically. Check outstanding approvals before restarting dispatch.
+2. Back up PostgreSQL and run `alembic upgrade head` from the backend environment. Revision `79daaf2168cb` adds a nullable outcome column. Existing sent referrals display as requested until the student records an outcome.
+3. Deploy the API and workers together, then the web app. On a test account, open a match and select **Ask for referral**. Save a draft, reopen it, and confirm that manual approval does not send email or change the application stage. Use a controlled test inbox to verify explicit sending once, then verify that a recorded reply survives a reload.
+4. For rollback, pause dispatch first. Keep the additive column when rolling back application code. Downgrading the migration drops recorded referral outcomes. Keep legacy workers stopped until any approved manual referrals are reconciled.
+
+Existing application stages are preserved. A historical referral approval may have moved a job to Applied, and the database cannot reliably distinguish that from a real application submitted elsewhere.

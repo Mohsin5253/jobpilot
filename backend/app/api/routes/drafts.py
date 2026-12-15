@@ -1,8 +1,10 @@
 import re
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.api.deps import SessionDep, UserDep
@@ -22,6 +24,8 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 async def _apply_edits(session, d: OutreachDraft, body: DraftEdit) -> None:
     edits = body.model_dump(exclude_none=True, exclude={"decision", "reason"})
+    if "subject" in edits and any(c in edits["subject"] for c in ("\r", "\n", "\x00")):
+        raise HTTPException(422, "Use a single line for the subject")
     if "contact_id" in edits:
         contact = await session.get(CompanyContact, edits.pop("contact_id"))
         if contact is None:
@@ -49,6 +53,7 @@ def _with_job(d: OutreachDraft, m: JobMatch, j: Job, worth: tuple[int, dict[str,
         id=d.id,
         match_id=d.match_id,
         kind=d.kind,
+        referral_status=d.referral_status,
         run_id=d.run_id,
         subject=d.subject,
         email_body=d.email_body,
@@ -66,7 +71,7 @@ def _with_job(d: OutreachDraft, m: JobMatch, j: Job, worth: tuple[int, dict[str,
         score=m.score,
         job_url=j.url,
         job_source=j.source,
-        recruiter_email=j.recruiter_email,
+        recruiter_email=j.recruiter_email if d.kind == "application" else None,
         legit_status=j.legit_status,
         legit_reasons=j.legit_reasons or [],
         ghost_score=j.ghost_score,
@@ -82,7 +87,7 @@ def _with_job(d: OutreachDraft, m: JobMatch, j: Job, worth: tuple[int, dict[str,
 def _recipient(d: OutreachDraft, j: Job) -> dict:
     from app.safety.recipients import recipient_ok
 
-    to = d.to_email or j.recruiter_email
+    to = d.to_email or (j.recruiter_email if d.kind == "application" else None)
     if not to:
         return {"recipient_basis": None, "recipient_note": ""}
     v = recipient_ok(to, job_recruiter_email=j.recruiter_email, job_url=j.url, company_domain=j.company_domain, contact=d.contact)
@@ -141,7 +146,8 @@ async def approve(session, user: User, d: OutreachDraft, m: JobMatch, j: Job, ch
     await quota.consume(session, user)
     d.send_worthiness = (await quota.draft_worthiness(session, d, m, j))[0]
     d.status, d.decided_at, d.approval_channel = DraftStatus.approved, datetime.now(UTC), channel
-    apply_stage(m, Stage.applied)
+    if d.kind == "application":
+        apply_stage(m, Stage.applied)
     await quota.record(session, d.id, user.id, "approve", channel, request)
     await session.flush()
     from app.services.proof_links import create_for
@@ -228,9 +234,13 @@ async def send(draft_id: uuid.UUID, body: DraftEdit, user: UserDep, session: Ses
     if await user_sender(user.id) is None:
         raise HTTPException(409, "Connect your email in Settings to send from your own address, or use Open in Gmail")
     d, m, j = await _load(session, user.id, draft_id)
-    if d.status in (DraftStatus.rejected, DraftStatus.sent):
+    if d.status not in (DraftStatus.pending, DraftStatus.approved):
         raise HTTPException(409, f"Draft already {d.status}")
     _block_scams(j)
+    if d.status == DraftStatus.approved and any(
+        getattr(d, key) != value for key, value in body.model_dump(exclude_none=True).items()
+    ):
+        raise HTTPException(409, "Save changes and approve the edited draft before sending")
     await _apply_edits(session, d, body)
     if not d.to_email:
         raise HTTPException(422, "Add the recipient's email address first")
@@ -251,3 +261,17 @@ async def send(draft_id: uuid.UUID, body: DraftEdit, user: UserDep, session: Ses
         raise HTTPException(502, f"Approved, but the email couldn't be sent: {exc}") from exc
     await session.refresh(d)  # the send was recorded in its own transaction
     return _with_job(d, m, j)
+
+
+class ReferralProgress(BaseModel):
+    status: Literal["requested", "followed_up", "replied", "referred", "declined"]
+
+
+@router.patch("/{draft_id}/referral")
+async def update_referral(draft_id: uuid.UUID, body: ReferralProgress, user: UserDep, session: SessionDep) -> dict:
+    draft, _, _ = await _load(session, user.id, draft_id)
+    if draft.kind != "referral" or draft.status != DraftStatus.sent:
+        raise HTTPException(409, "Only sent referral requests can be tracked")
+    draft.referral_status = body.status
+    await session.commit()
+    return {"status": body.status}

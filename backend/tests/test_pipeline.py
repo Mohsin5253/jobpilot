@@ -68,7 +68,8 @@ async def test_full_pipeline_with_human_approval(authed):
     assert drafts and all(d["status"] == "pending" for d in drafts)
     assert await claim_next("idle") is None  # nothing to do while waiting on a human
 
-    first, *rest = drafts
+    first = next(d for d in drafts if d["kind"] == "application")
+    rest = [d for d in drafts if d != first]
     r = await authed.post(f"/api/drafts/{first['id']}/decision", json={"decision": "approve", "subject": "Edited"})
     assert r.json()["status"] == "approved" and r.json()["subject"] == "Edited"
     assert (await authed.post(f"/api/drafts/{first['id']}/decision", json={"decision": "reject", "reason": "Wrong role for me"})).status_code == 409
@@ -281,7 +282,7 @@ async def test_match_list_flags_approved_and_sent_drafts(authed):
     await _upload(authed)
     await authed.post("/api/runs")
     await _work()
-    first = (await authed.get("/api/drafts")).json()[0]
+    first = next(d for d in (await authed.get("/api/drafts")).json() if d["kind"] == "application")
     await authed.post(f"/api/drafts/{first['id']}/decision", json={"decision": "approve"})
     row = next(m for m in (await authed.get("/api/matches", params={"stage": "applied"})).json()["items"] if m["id"] == first["match_id"])
     assert row["approved_draft"] and not row["sent_draft"]
@@ -342,3 +343,47 @@ async def test_a_run_that_keeps_crashing_the_worker_is_failed_not_retried_foreve
     assert await claim_next("w1") is None
     r = (await authed.get(f"/api/runs/{run['id']}")).json()
     assert r["status"] == "failed" and "3 attempts" in r["error"]
+
+
+async def test_referral_independent_of_application(authed, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.agents import approval
+
+    await _upload(authed)
+    await authed.post("/api/runs")
+    await _work()
+    drafts = (await authed.get("/api/drafts")).json()
+    ref = next(d for d in drafts if d["kind"] == "referral")
+    path = f"/api/matches/{ref['match_id']}"
+    before = (await authed.get(path)).json()
+    assert (await authed.post(path + "/referral")).json()["id"] == ref["id"]
+    endpoint = f"/api/drafts/{ref['id']}"
+    assert (await authed.patch(endpoint, json={"subject": "Hello\nBcc: other@example.org"})).status_code == 422
+    assert (await authed.patch(endpoint + "/referral", json={"status": "referred"})).status_code == 409
+    assert (await authed.post(endpoint + "/decision", json={"decision": "approve", "to_email": "alum@example.org"})).status_code == 200
+    for d in drafts:
+        if d != ref:
+            await authed.post(f"/api/drafts/{d['id']}/decision", json={"decision": "reject", "reason": "Skipping this role"})
+    sender = AsyncMock()
+    monkeypatch.setattr(approval, "user_sender", AsyncMock(return_value=True))
+    monkeypatch.setattr(approval, "send_application", sender)
+    await _work()
+    sender.assert_not_awaited()
+    assert (await authed.post(endpoint + "/mark-sent")).status_code == 200
+    assert (await authed.patch(endpoint + "/referral", json={"status": "referred"})).status_code == 200
+    after = (await authed.get(path)).json()
+    assert after["stage"] == before["stage"] and not after["sent_draft"]
+    assert next(d for d in after["drafts"] if d["id"] == ref["id"])["referral_status"] == "referred"
+    other = next(d for d in drafts if d["kind"] == "referral" and d != ref)
+    create = f"/api/matches/{other['match_id']}/referral"
+    new = (await authed.post(create)).json()
+    assert new["id"] != other["id"] and other["company"] in new["email_body"]
+    assert (await authed.post(create)).json()["id"] == new["id"]
+
+    # A second student cannot read, create, or change the first student's referral.
+    other_user = await authed.post("/api/auth/register", json={
+        "consent": True, "adult": True, "email": "second@example.org", "password": "another-password",
+    })
+    authed.headers["authorization"] = f"Bearer {other_user.json()['access_token']}"
+    assert (await authed.post(path + "/referral")).status_code == 404
+    assert (await authed.patch(endpoint + "/referral", json={"status": "declined"})).status_code == 404
