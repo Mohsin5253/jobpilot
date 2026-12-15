@@ -8,6 +8,7 @@ import { toast } from "sonner";
 
 import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ResumeDiff } from "@/components/approvals/resume-diff";
+import { ReferralDialog } from "@/components/jobs/referral-dialog";
 import { ApplyDialog } from "@/components/jobs/apply-dialog";
 import { QualityGate } from "@/components/jobs/quality-gate";
 import { MatchRow, SkillChips, STAGE_META } from "@/components/match-row";
@@ -144,7 +145,7 @@ export function MatchDetail({ id, compact = false }: { id: string; compact?: boo
     wasPreparing.current = preparingNow;
   }, [preparingNow, id, qc]);
   // The application email is the main draft; a referral request (if any) comes second.
-  const lastDraft = m ? ([...m.drafts].reverse().find((d) => d.kind !== "referral") ?? m.drafts.at(-1)) : undefined;
+  const lastDraft = m ? ([...m.drafts].reverse().find((d) => d.kind !== "referral")) : undefined;
   useEffect(() => setTo(lastDraft?.to_email ?? ""), [lastDraft?.id, lastDraft?.to_email]);
 
   if (isLoading || !m) return <Skeleton agent="matcher" className="min-h-80" />;
@@ -202,8 +203,9 @@ export function MatchDetail({ id, compact = false }: { id: string; compact?: boo
           </div>
           <div className="flex flex-col gap-2 @2xl/md:w-48">
             <Button variant="primary" className="h-11 w-full md:h-9" onClick={() => setApplyOpen(true)}>
-              {m.drafts.some((d) => d.status === "sent") ? "Application sent" : "Apply now"} <ArrowUpRight />
+              {m.drafts.some((d) => d.kind === "application" && d.status === "sent") ? "Application sent" : "Apply now"} <ArrowUpRight />
             </Button>
+            <ReferralDialog key={m.id} m={m} />
             <ApplyDialog m={m} open={applyOpen} onOpenChange={setApplyOpen} />
             {job.url && (
               <a href={job.url} target="_blank" rel="noreferrer" className="text-center text-[12.5px] text-text-3 hover:text-text">

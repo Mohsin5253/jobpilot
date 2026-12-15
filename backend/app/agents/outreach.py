@@ -279,6 +279,13 @@ async def run_outreach(state: PipelineState) -> dict:
                 )
                 s.add(row)
                 draft_ids.append(str(row.id))
+                await s.scalar(select(JobMatch.id).where(JobMatch.id == m.id).with_for_update())
+                existing = await s.scalar(select(OutreachDraft.id).where(
+                    OutreachDraft.match_id == m.id, OutreachDraft.kind == "referral",
+                    OutreachDraft.status.in_([DraftStatus.pending, DraftStatus.approved, DraftStatus.sent]),
+                ).limit(1))
+                if existing:
+                    continue
                 ref_row = OutreachDraft(
                     id=uuid.uuid4(),
                     user_id=uuid.UUID(state["user_id"]),
@@ -298,7 +305,7 @@ async def run_outreach(state: PipelineState) -> dict:
         reached = sum(1 for r in recipients if r)
         named = sum(1 for p in referrers if p)
         step.detail = (
-            f"Drafted {len(matches)} applications + {len(matches)} referral requests · {reached} addressed to a real contact "
+            f"Drafted {len(matches)} applications + {len(draft_ids) - len(matches)} referral requests · {reached} addressed to a real contact "
             f"({people} senior people) · {named} referral(s) to a named employee · waiting for your approval"
         )
         await bump_stats(state["run_id"], drafts=len(draft_ids))

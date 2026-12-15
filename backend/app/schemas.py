@@ -298,6 +298,7 @@ class DraftOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     match_id: uuid.UUID
+    referral_status: str | None = None
     kind: str = "application"  # application | referral
     run_id: uuid.UUID | None
     subject: str

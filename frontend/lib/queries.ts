@@ -173,7 +173,7 @@ export function useDecideDraft() {
     mutationFn: ({ id, ...body }: { id: string; decision: "approve" | "reject"; reason?: string; to_email?: string; subject?: string; email_body?: string; linkedin_note?: string }) =>
       api.post<DraftWithJob>(`/drafts/${id}/decision`, body),
     onSuccess: (d) => {
-      toast.success(d.status === "approved" ? `Approved · ${d.company} moved to Applied` : `Rejected draft for ${d.company}`);
+      toast.success(d.status === "approved" ? (d.kind === "referral" ? "Referral approved" : `Approved · ${d.company} moved to Applied`) : `Rejected draft for ${d.company}`);
       invalidate("drafts", "overview", "matches", "match", "runs", "quota");
     },
     onError: (e: Error) => toast.error(e.message),
@@ -346,7 +346,8 @@ export function useSendApplication() {
     mutationFn: ({ id, ...body }: { id: string; to_email?: string; subject?: string; email_body?: string; linkedin_note?: string }) =>
       api.post<DraftWithJob>(`/drafts/${id}/send`, body),
     onSuccess: (d) => {
-      toast.success(`Application sent to ${d.to_email}`, { description: `${d.company} · tailored resume attached · moved to Applied` });
+      if (d.kind === "referral") toast.success(`Referral request sent to ${d.to_email}`);
+      else toast.success(`Application sent to ${d.to_email}`, { description: `${d.company} · tailored resume attached · moved to Applied` });
       invalidate("drafts", "overview", "matches", "match", "runs", "quota");
     },
     onError: (e: Error) => toast.error(e.message),

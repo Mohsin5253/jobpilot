@@ -103,7 +103,7 @@ async def test_send_application_attaches_resume(authed, monkeypatch):
     await _upload(authed)
     await authed.post("/api/runs")
     await _work()
-    d = (await authed.get("/api/drafts")).json()[0]
+    d = next(d for d in (await authed.get("/api/drafts")).json() if d["kind"] == "application")
 
     assert (await authed.post(f"/api/drafts/{d['id']}/send", json={})).status_code == 409  # no mailbox of their own yet
     r = await authed.put("/api/mail-account", json={"username": "aarav@gmail.com", "password": "abcd efgh ijkl mnop"})

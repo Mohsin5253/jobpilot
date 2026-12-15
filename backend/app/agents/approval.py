@@ -56,7 +56,8 @@ async def run_dispatch(state: PipelineState) -> dict:
         connected = bool(rows) and await user_sender(uuid.UUID(state["user_id"])) is not None  # the user's own mailbox
         for draft, match in rows:
             to = draft.to_email or match.job.recruiter_email
-            if connected and to:
+            # Referral approvals may be for Gmail or LinkedIn. Only the explicit send endpoint emails them.
+            if draft.kind == "application" and connected and to:
                 try:
                     await send_application(draft.id, wait=True)  # sends are spaced; the background job waits
                 except Exception as exc:  # leave it approved-but-unsent; user can send manually

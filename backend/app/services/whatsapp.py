@@ -154,7 +154,7 @@ async def send_approval_items(client: httpx.AsyncClient, s, profile: Profile, us
             select(OutreachDraft, JobMatch, Job)
             .join(JobMatch, JobMatch.id == OutreachDraft.match_id)
             .join(Job, Job.id == JobMatch.job_id)
-            .where(OutreachDraft.user_id == user.id, OutreachDraft.status == "pending", Job.legit_status.is_distinct_from("suspicious"))
+            .where(OutreachDraft.user_id == user.id, OutreachDraft.kind == "application", OutreachDraft.status == "pending", Job.legit_status.is_distinct_from("suspicious"))
             .order_by(JobMatch.score.desc())
             .limit(10)
         )
@@ -301,6 +301,9 @@ async def _button(s, profile: Profile, number: str, payload: str) -> int:
         ).first()
         if row is None or row[0].status != DraftStatus.pending:
             reply = t("expired", lang, url=url)
+        elif row[0].kind == "referral":
+            # Legacy quick replies do not identify the referral recipient. Review it in the app.
+            reply = t("edit", lang, url=f"{url}?draft={draft_id}")
         elif action == "approve":
             d, m, j = row
             try:

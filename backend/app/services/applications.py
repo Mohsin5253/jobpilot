@@ -57,7 +57,7 @@ async def build_payload(s, draft: OutreachDraft, match: JobMatch, profile: Profi
     doc = resume_doc.build(resume, match)
     acct = await s.get(MailAccount, draft.user_id)
     payload = SendPayload(
-        to=(draft.to_email or match.job.recruiter_email or "").strip().lower(),
+        to=(draft.to_email or (match.job.recruiter_email if draft.kind == "application" else None) or "").strip().lower(),
         cc=(draft.cc_email or "").strip().lower(),
         subject=draft.subject,
         body=with_opt_out(body),
