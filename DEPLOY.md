@@ -1,14 +1,16 @@
 # Deploying JobPilot
 
-Render runs the API, the background workers and Postgres (with pgvector); Vercel runs the Next.js web app. The browser
-only talks to the web origin: `/api/*` is proxied to the API, so the session cookie is first-party.
+The free setup uses Render for the API and embedded worker, Neon for PostgreSQL, and Vercel for the web app.
+The browser talks to the web origin and Vercel proxies `/api/*` to Render so the session cookie is first-party.
 
-`render.yaml` is the **free tier**: one API instance that also runs the agents and the scheduler, and a free Postgres,
-both in Singapore. It costs nothing, but the API sleeps after 15 minutes without traffic (about a minute to wake on
-the next visit), scheduled runs don't fire while it sleeps, and Render deletes free databases after 30 days. To stay
-always-on, switch the API to Starter and the database to the smallest paid plan in the Render dashboard (about
-$14 a month). For launch traffic, replace `render.yaml` with `render.production.yaml` (2 API and 2 worker Standard
-instances and a 1 GB database, roughly $120 a month).
+Create the external PostgreSQL database in Singapore near the Render API. Use a direct TLS connection with
+`vector` and `pg_trgm` available. Set `DATABASE_URL` on **jobpilot-api → Environment**. Keep it out of Git.
+On the first Blueprint setup, enter it when prompted. On existing services Render preserves this manually
+managed value during sync. A new database starts empty. Restore a verified backup if historical records are needed.
+
+The free API sleeps when idle and scheduled work can be delayed. Monitor database storage and compute usage.
+The separate `render.production.yaml` provisions paid resources and its own database. Plan a data migration
+before switching to that configuration.
 
 The two services need each other's address, so deploy in this order: Render first (you get the API address), then
 Vercel (you get the web address), then put the web address back into Render.
