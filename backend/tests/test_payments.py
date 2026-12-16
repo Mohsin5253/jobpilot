@@ -187,3 +187,21 @@ async def test_sync_activates_paid_checkouts_when_the_webhook_never_came(authed,
         assert me.plan_expires_at == datetime.fromisoformat(first_expiry)
     payments = (await authed.get("/api/payments")).json()
     assert len(payments) == 1 and payments[0]["amount_inr"] == 79
+
+
+@respx.mock
+async def test_provider_qr_outage_uses_fixed_checkout(authed, razorpay):
+    respx.post(f"{pay.API}/payments/qr_codes").respond(500, json={"error": {"code": "SERVER_ERROR"}})
+    create = respx.post(f"{pay.API}/payment_links").respond(200, json={"id": "plink_q", "short_url": "https://rzp.io/i/example"})
+    result = (await authed.post("/api/payments/qr/week_pass")).json()
+    assert result["checkout_url"] == "https://rzp.io/i/example"
+    request = json.loads(create.calls.last.request.content)
+    assert request["amount"] == 7900 and request["currency"] == "INR" and not request["accept_partial"]
+    respx.get(f"{pay.API}/payment_links/plink_q").mock(side_effect=[
+        httpx.Response(200, json={"status": "paid", "amount_paid": n, "currency": "INR",
+                                   "payments": [{"status": "captured", "payment_id": "pay_ok"}]})
+        for n in [1, 7900]
+    ])
+    path = f"/api/payments/qr/{result['payment_id']}/status"
+    assert (await authed.get(path)).json()["status"] == "created"
+    assert (await authed.get(path)).json()["status"] == "paid"

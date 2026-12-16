@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from app.config import settings
+from app.logging import log
 from app.api.routes.google_auth import make_state, read_state
 from datetime import UTC, datetime
 
@@ -257,16 +258,24 @@ async def github_callback(request: Request, user: RealUserDep, session: SessionD
     await hit("evidence", str(user.id))
     try:
         async with egress.client("evidence", follow_redirects=False) as c:
+            stage = "exchange"
             token = await c.post("https://github.com/login/oauth/access_token", headers={"Accept": "application/json"},
                                  data=dict(code=code, code_verifier=verifier, client_id=settings.github_client_id,
                                            client_secret=settings.github_client_secret, redirect_uri=_callback_url()))
-            access = token.raise_for_status().json()["access_token"]
+            result = token.raise_for_status().json()
+            if not result.get("access_token"):
+                log.warning("github.exchange_failed", reason=result.get("error", "unknown")[:60])
+                return back("failed")
+            access = result["access_token"]
+            stage = "identity"
             account = await c.get("https://api.github.com/user", headers={"Authorization": f"Bearer {access}"})
             identity = account.raise_for_status().json()
-            gh = await fetch_github(c, identity["login"])
+            stage = "repositories"
+            gh = await fetch_github(c, identity["login"], token=access)
             if not gh.get("account_id") or gh["account_id"] != identity["id"]:
                 return back("failed")
-    except (httpx.HTTPError, ValueError, KeyError, EvidenceError):
+    except (httpx.HTTPError, ValueError, KeyError, EvidenceError) as exc:
+        log.warning("github.verify_failed", stage=stage, error=type(exc).__name__, status=getattr(getattr(exc, "response", None), "status_code", None))
         return back("failed")
     profile = await _profile(session, user.id)
     gh.update(verified=True, verified_at=datetime.now(UTC).isoformat())

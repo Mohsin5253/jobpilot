@@ -115,15 +115,28 @@ async def qr_checkout(s: AsyncSession, user: User, plan: str) -> Payment:
     Pro bought this way is one month that doesn't renew (UPI AutoPay needs the subscription page instead)."""
     amount = pass_price(plan)
     description, _ = QR_PLANS[plan]
-    qr = await _call(
-        "POST",
-        "/payments/qr_codes",
-        {
-            "type": "upi_qr", "name": "JobPilot", "usage": "single_use", "fixed_amount": True, "payment_amount": amount * 100,
-            "description": description, "close_by": int((datetime.now(UTC) + QR_TTL).timestamp()), "notes": {"user_id": str(user.id), "plan": plan},
-        },
-    )
-    p = Payment(user_id=user.id, plan=plan, amount_inr=amount, razorpay_ref=qr["id"], invoice={"qr_image_url": qr["image_url"]})
+    expiry = int((datetime.now(UTC) + QR_TTL).timestamp())
+    try:
+        qr = await _call("POST", "/payments/qr_codes", {
+            "type": "upi_qr", "name": "JobPilot", "usage": "single_use", "fixed_amount": True,
+            "payment_amount": amount * 100, "description": description, "close_by": expiry,
+            "notes": {"user_id": str(user.id), "plan": plan},
+        })
+        ref, invoice = qr["id"], {"qr_image_url": qr["image_url"]}
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code not in (400, 403) and exc.response.status_code < 500:
+            raise
+        # Native QR can be unavailable. A hosted checkout keeps the same amount and expiry.
+        link = await _call("POST", "/payment_links", {
+            "amount": amount * 100, "currency": "INR", "description": description,
+            "expire_by": expiry, "accept_partial": False, "reminder_enable": False,
+            "notify": {"email": False, "sms": False}, "notes": {"user_id": str(user.id), "plan": plan},
+        })
+        url = httpx.URL(link["short_url"])
+        if url.scheme != "https" or url.host not in {"rzp.io", "rzp.io.in", "razorpay.com"}:
+            raise PaymentsOff("Could not verify the Razorpay checkout address.")
+        ref, invoice = link["id"], {"checkout_url": str(url)}
+    p = Payment(user_id=user.id, plan=plan, amount_inr=amount, razorpay_ref=ref, invoice=invoice)
     s.add(p)
     await s.flush()
     return p
@@ -204,6 +217,8 @@ async def sync_user(s: AsyncSession, user: User, now: datetime | None = None, on
         try:
             if ref.startswith("plink_"):
                 link = await _call("GET", f"/payment_links/{ref}")
+                if (p.invoice or {}).get("checkout_url") and (link.get("amount_paid") != p.amount_inr * 100 or link.get("currency") != "INR"):
+                    continue
                 if link.get("status") == "paid":
                     pay_id = next((x.get("payment_id") for x in link.get("payments") or [] if x.get("status") == "captured"), None)
                     if await _mark_paid(s, p, pay_id, now):
@@ -244,6 +259,8 @@ async def handle_webhook(event: dict, event_id: str) -> str:
             p = (await s.execute(select(Payment).where(Payment.razorpay_ref == link.get("id")))).scalar_one_or_none()
             if p is None:
                 return "unknown"
+            if (p.invoice or {}).get("checkout_url") and (pay.get("amount") != p.amount_inr * 100 or pay.get("currency") != "INR" or pay.get("status") != "captured"):
+                return "amount_mismatch"
             if await _mark_paid(s, p, pay.get("id"), now):
                 await _grant_pass(s, p, now)
             return f"{p.plan}_paid"

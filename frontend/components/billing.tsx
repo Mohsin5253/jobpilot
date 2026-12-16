@@ -5,6 +5,7 @@ import { CalendarDays, CalendarRange, Check, Clock, CreditCard, QrCode, Sparkles
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +27,7 @@ export type PayConfig = {
   outcome_available: boolean;
 };
 type PaidRow = { id: string; plan: string; amount_inr: number; paid_at: string | null; invoice_number: string | null };
-type QrStart = { payment_id: string; amount_inr: number; image: string; expires_in_s: number };
+type QrStart = { checkout_url?: string | null; payment_id: string; amount_inr: number; image: string; expires_in_s: number };
 
 export const PLAN_NAME: Record<string, string> = {
   pro_monthly: "Pro monthly (auto-renew)",
@@ -162,6 +163,11 @@ function ScanToPay({ plan, onClose }: { plan: string; onClose: () => void }) {
         <Skeleton className="size-[240px]" />
       ) : expired ? (
         <p className="text-[13px] text-muted">This QR code expired. Make a new one.</p>
+      ) : qr.checkout_url ? (
+        <>
+          <QRCodeSVG value={qr.checkout_url} size={240} marginSize={4} title="Razorpay checkout QR" />
+          <a href={qr.checkout_url} target="_blank" rel="noopener noreferrer" className="text-sm underline">Open Razorpay checkout</a>
+        </>
       ) : (
         // Served from our own API (same origin): the page loads no third-party images.
         // eslint-disable-next-line @next/next/no-img-element
@@ -169,7 +175,7 @@ function ScanToPay({ plan, onClose }: { plan: string; onClose: () => void }) {
       )}
       {qr && !error && !expired && (
         <p className="text-[12.5px] text-muted">
-          Open Google Pay, PhonePe, Paytm, BHIM or any UPI app and scan. Waiting for payment… {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} left.
+          {qr.checkout_url ? "Scan with your phone camera to open Razorpay and choose UPI." : "Scan with your UPI app."} Waiting for payment… {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} left.
         </p>
       )}
       <div className="flex gap-2">

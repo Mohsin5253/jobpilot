@@ -36,20 +36,23 @@ def _gh_headers() -> dict:
     return h
 
 
-async def fetch_github(client: httpx.AsyncClient, username: str) -> dict:
+async def fetch_github(client: httpx.AsyncClient, username: str, *, token: str | None = None) -> dict:
     import re
+    headers = _gh_headers()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     username = re.sub(r"^(?:https?://)?(?:www\.)?github\.com/", "", username.strip(), flags=re.I)
     username = username.split("?", 1)[0].split("#", 1)[0].rstrip("/").removeprefix("@")
     if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?", username):
         raise EvidenceError("Enter your GitHub username, e.g. aarav-mehta")
-    r = await client.get(f"{GITHUB}/users/{username}", headers=_gh_headers(), timeout=15)
+    r = await client.get(f"{GITHUB}/users/{username}", headers=headers, timeout=15)
     if r.status_code == 404:
         raise EvidenceError(f"No GitHub account called {username}")
     if r.status_code == 403:
         raise EvidenceError("GitHub is rate-limiting us right now; try again in a few minutes")
     r.raise_for_status()
     user = r.json()
-    rr = await client.get(f"{GITHUB}/users/{username}/repos", params={"per_page": 100, "sort": "pushed", "type": "owner"}, headers=_gh_headers(), timeout=15)
+    rr = await client.get(f"{GITHUB}/users/{username}/repos", params={"per_page": 100, "sort": "pushed", "type": "owner"}, headers=headers, timeout=15)
     rr.raise_for_status()
     repos = [x for x in rr.json() if not x.get("private") and not x.get("fork") and not x.get("archived")]
     languages: dict[str, int] = {}

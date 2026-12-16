@@ -59,7 +59,7 @@ async def qr(plan: str, user: RealUserDep, session: SessionDep) -> dict:
             detail = "UPI QR payments aren't switched on for this Razorpay account yet. Use the payment page (Week Pass / Get Pro) instead."
         raise HTTPException(502, detail) from exc
     await session.commit()
-    return {"payment_id": str(p.id), "amount_inr": p.amount_inr, "image": f"/api/payments/qr/{p.id}/image", "expires_in_s": int(pay.QR_TTL.total_seconds())}
+    return {"payment_id": str(p.id), "amount_inr": p.amount_inr, "checkout_url": (p.invoice or {}).get("checkout_url"), "image": f"/api/payments/qr/{p.id}/image", "expires_in_s": int(pay.QR_TTL.total_seconds())}
 
 
 @router.get("/payments/qr/{payment_id}/image")

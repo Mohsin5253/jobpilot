@@ -30,6 +30,7 @@
     "lucide-react": "0.544.0",
     "motion": "12.23.24",
     "next": "15.5.29",
+    "qrcode.react": "^4.2.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "recharts": "3.2.1",
