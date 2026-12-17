@@ -131,3 +131,41 @@ async def test_broken_board_backs_off_and_reports(monkeypatch):
         t = (await s.execute(select(SourceTarget).where(SourceTarget.target == "gone"))).scalar_one()
     assert t.failures == 1 and t.last_status.startswith("failed")
     await c.aclose()
+
+
+@respx.mock
+async def test_manual_search_uses_new_filters_before_next_target_sync(monkeypatch):
+    monkeypatch.setattr(settings, "demo_source", False)
+    _greenhouse("acme", "Machine Learning Intern")
+    client = await _user("filter@example.com", greenhouse_boards=["acme"], locations=["London"])
+    prefs = (await client.get("/api/profile")).json()["preferences"]
+    await client.put("/api/profile", json={"preferences": {**prefs, "locations": ["India"]}})
+    assert (await client.post("/api/runs")).status_code == 202
+    claimed = await claim_next("w")
+    assert await execute_run(claimed.id, claimed.user_id) in ("awaiting_approval", "completed")
+    matches = (await client.get("/api/matches?stage=found&stage=shortlisted&sort=recent&limit=5")).json()
+    assert matches["total"] == 1 and matches["items"][0]["job"]["company"] == "Acme"
+    await client.aclose()
+
+
+@respx.mock
+async def test_older_employer_posting_only_visible_after_explicit_widening(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setattr(settings, "demo_source", False)
+    posted = (datetime.now(UTC) - timedelta(days=55)).isoformat()
+    listing = respx.get("https://boards-api.greenhouse.io/v1/boards/acme/jobs").respond(200, json={"jobs": [
+        {"id": 1, "title": "Machine Learning Intern", "first_published": posted,
+         "absolute_url": "https://acme.example/1", "location": {"name": "Bengaluru, India"}},
+    ]})
+    respx.get("https://boards-api.greenhouse.io/v1/boards/acme/jobs/1").respond(200, json={"content": LONG})
+    c = await _user("widen@example.com", greenhouse_boards=["acme"])
+    for days, expected in [(14, 0), (90, 1)]:
+        prefs = (await c.get("/api/profile")).json()["preferences"]
+        await c.put("/api/profile", json={"preferences": {**prefs, "max_age_days": days}})
+        assert (await c.post("/api/runs")).status_code == 202
+        run = await claim_next("w")
+        assert await execute_run(run.id, run.user_id) in ("completed", "awaiting_approval")
+        assert (await c.get("/api/matches")).json()["total"] == expected
+    assert listing.call_count == 1
+    await c.aclose()

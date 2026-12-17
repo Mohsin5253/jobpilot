@@ -438,3 +438,13 @@ async def test_match_alert_only_to_connected_inbox_after_opt_in(authed, outbox):
     assert (await authed.put("/api/consents/sending", json={"granted": False})).status_code == 200
     assert not await send_inbox_alert(uid, "New matches", "Example")
     assert len(outbox) == 1
+
+
+async def test_inbox_button_has_fixed_recipient_and_message(authed, outbox):
+    await _setup(authed)
+    assert (await authed.post("/api/mail-account/test")).status_code == 409
+    await authed.put("/api/profile", json={"preferences": {"email_alerts": True}})
+    result = await authed.post("/api/mail-account/test", json={"to": "other@example.com", "body": "untrusted"})
+    assert result.json() == {"sent": True}
+    assert len(outbox) == 1 and outbox[0]["to"] == "aarav@gmail.com"
+    assert "untrusted" not in outbox[0]["body"]

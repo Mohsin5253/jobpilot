@@ -162,8 +162,9 @@ class GreenhouseSource:
             # Two phases: the list is small; descriptions are fetched only for roles that pass the filters.
             listing = await get_json(client, f"{self.BASE.format(token=token)}/jobs")
             company = token.replace("-", " ").title()
+            listed = sorted(listing.get("jobs", []), key=lambda j: j.get("first_published") or j.get("updated_at") or "", reverse=True)
             keep = [
-                j for j in listing.get("jobs", [])
+                j for j in listed
                 if title_location_ok(j.get("title", ""), (j.get("location") or {}).get("name", ""), _is_remote((j.get("location") or {}).get("name", "")), prefs)
             ][: prefs.max_jobs_per_source]
             details = await asyncio.gather(
@@ -228,7 +229,7 @@ class LeverSource:
                         posted_at=datetime.fromtimestamp(created / 1000, UTC) if created else None,
                     )
                 )
-            return out[: prefs.max_jobs_per_source]
+            return out
 
         return await _gather_boards(prefs.lever_boards, board)
 
@@ -271,7 +272,7 @@ class AshbySource:
                         posted_at=_parse_dt(j.get("publishedAt")),
                     )
                 )
-            return out[: prefs.max_jobs_per_source]
+            return out
 
         return await _gather_boards(prefs.ashby_boards, board)
 

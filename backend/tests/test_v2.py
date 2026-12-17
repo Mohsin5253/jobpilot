@@ -334,8 +334,8 @@ def test_search_and_factual_exports():
     assert doc.projects[0].bullets[0] == "Built APIs with Python" and doc.key_skills == ["Python"]
     pdf = " ".join(p.extract_text() for p in PdfReader(BytesIO(render_pdf(doc))).pages)
     word = " ".join(p.text for p in Document(BytesIO(render_docx(doc))).paragraphs)
-    for text in (pdf, word):
-        assert "Kubernetes" not in text and "Python" in text and text.index("Service") < text.index("Report")
+    for content in (pdf, word):
+        assert "Kubernetes" not in content and "Python" in content and content.index("Service") < content.index("Report")
     for fn in (template_draft, referral_template):
         draft = fn(resume, match, [{"rewritten": "False result", "declined": True}], None)
         assert "False result" not in draft.email_body and "Example" in draft.email_body

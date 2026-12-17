@@ -66,6 +66,10 @@ def wanted_targets(prefs: Preferences, skills: list[str] | None) -> list[tuple[s
             out += [(src.name, q) for q in src.queries(prefs, skills)]
         else:
             out.append((src.name, FEED))
+    # Include new public boards for existing profiles too. Do not change saved board lists.
+    if prefs.public_job_feeds and settings.public_feeds_enabled and settings.seed_company_boards:
+        out.extend([("lever", "fampay"), ("ashby", "atlan"), ("greenhouse", "netskope"),
+                    ("greenhouse", "deliveroo"), ("greenhouse", "okta"), ("greenhouse", "coinbase")])
     return list(dict.fromkeys(out))
 
 
@@ -237,10 +241,15 @@ async def _fetch_one(client: httpx.AsyncClient, c: Claimed, now: datetime) -> tu
         return [], 0, 0
     prefs = Preferences.model_validate(c.fetch_prefs or {})
     if c.source in BOARD_FIELDS:
-        prefs = prefs.model_copy(update={BOARD_FIELDS[c.source]: [c.target]})
+        # Keep still-listed employer jobs available for the full settings slider.
+        # The Scout enforces each user's exact age limit, including on a same-minute retry.
+        prefs = prefs.model_copy(update={BOARD_FIELDS[c.source]: [c.target], "max_age_days": max(90, prefs.max_age_days)})
     raw = await (src.fetch(client, prefs, c.target) if hasattr(src, "queries") else src.fetch(client, prefs))
     relevant = [p for p in raw if p.title and is_relevant(p, prefs, now)]
     legit = [p for p in relevant if c.source in FIRST_PARTY or looks_legit(p)[0]]
+    # Preserve aggregator ordering for canonical links. Company boards may be alphabetical.
+    if c.source in BOARD_FIELDS and len(legit) > prefs.max_jobs_per_source:
+        legit.sort(key=lambda p: p.posted_at or datetime.min.replace(tzinfo=UTC), reverse=True)
     return legit[: prefs.max_jobs_per_source], len(raw), len(relevant) - len(legit)
 
 

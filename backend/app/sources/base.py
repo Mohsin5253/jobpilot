@@ -2,7 +2,7 @@ import html
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 import httpx
@@ -105,7 +105,7 @@ def find_recruiter_email(text: str) -> str | None:
 
 _EARLY = re.compile(
     r"\b(intern|interns|internship|trainee|co-?op|apprentice(ship)?|graduate|new[- ]grad|campus|fresher|"
-    r"entry[- ]level|junior|jr\.?|summer analyst|student|associate trainee)\b",
+    r"(?:engineer|developer|analyst|sde|swe)[ -]+(?:i|1)|entry[- ]level|junior|jr\.?|summer analyst|student|associate trainee)\b",
     re.IGNORECASE,
 )
 _SENIOR = re.compile(r"\b(senior|sr\.?|staff|principal|lead|manager|director|head|vp|chief|architect)\b", re.IGNORECASE)
@@ -205,7 +205,7 @@ def is_relevant(p: Posting, prefs: Preferences, now: datetime | None = None) -> 
         return False
     if not location_ok(p, prefs):
         return False
-    if p.posted_at and now and (now - p.posted_at).days > prefs.max_age_days:
+    if p.posted_at and now and p.posted_at < now - timedelta(days=prefs.max_age_days):
         return False
     if prefs.keywords:
         haystack = f"{p.title}\n{p.company}\n{p.location}\n{p.description[:3000]}".lower()

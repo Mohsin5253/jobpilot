@@ -1,7 +1,6 @@
 "use client";
 
 import { ArrowRight, Briefcase, Coins, Inbox, RotateCcw, Target, TrendingUp, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -20,8 +19,7 @@ import { GoalRing } from "@/components/ui/score-ring";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusDot } from "@/components/ui/status-dot";
 import { AGENTS, type AgentKey } from "@/config/agents";
-import { useLiveConnected } from "@/lib/live";
-import { isActive, useDismissReminder, useInsights, useMatches, useMe, useOverview, useProfile, useReminders, useUsage } from "@/lib/queries";
+import { isActive, useDismissReminder, useInsights, useMatches, useMe, useOverview, useProfile, useReminders, useSaveProfile, useStartRun, useUsage } from "@/lib/queries";
 import type { Overview } from "@/lib/types";
 import { cn, ms, usd } from "@/lib/utils";
 
@@ -130,13 +128,23 @@ export default function DashboardPage() {
   const { data: o, isError, refetch, isFetching } = useOverview();
   const { data: top, refetch: refreshTop } = useMatches({ sort: "score", limit: 6, stage: ["found", "shortlisted", "applied", "interview", "offer"] });
   const { data: latest, isError: matchError, refetch: refreshLatest } = useMatches({ sort: "recent", limit: 5, stage: ["found", "shortlisted"] });
-  const live = useLiveConnected();
   const { data: reminders } = useReminders();
   const dismiss = useDismissReminder();
 
   const firstName = (me?.name || "").split(" ")[0];
   const run = o?.last_run;
   const active = isActive(run);
+  const save = useSaveProfile();
+  const search = useStartRun();
+  const prefs = profile?.preferences;
+  const scout = run?.steps.find((step) => step.agent === "scout");
+  const matcher = run?.steps.find((step) => step.agent === "matcher");
+  const progress = run?.steps.find((step) => step.status === "running")?.agent || run?.current_step;
+  const canWiden = prefs && prefs.max_age_days < 90;
+  function widenSearch() {
+    if (!prefs || !canWiden || active || save.isPending || search.isPending) return;
+    save.mutate({ preferences: { ...prefs, max_age_days: 90 } }, { onSuccess: () => search.mutate() });
+  }
   useEffect(() => {
     if (!run?.id) return;
     const update = () => { void refreshLatest(); void refreshTop(); };
@@ -144,7 +152,7 @@ export default function DashboardPage() {
     if (!active) return;
     const timer = setInterval(update, 5000);
     return () => clearInterval(timer);
-  }, [active, run?.id, run?.status, refreshLatest, refreshTop]);
+  }, [active, run?.id, run?.status, matcher?.status, refreshLatest, refreshTop]);
   // Date and greeting depend on the viewer's clock and locale: filled in by the browser, not the server.
   const [today, setToday] = useState("");
   const [hello, setHello] = useState("Welcome");
@@ -167,7 +175,7 @@ export default function DashboardPage() {
           label="Strong matches"
           value={o?.strong_matches ?? "–"}
           sub={`of ${o?.total_matches ?? 0} scored · avg ${o?.avg_score ?? 0}`}
-          empty="None yet. Matcher marks anything 75+ as strong."
+          empty={`None yet. Your minimum fit is ${prefs?.min_score ?? 60}.`}
           trend={found.trend}
           delta={found.delta ? { value: found.delta } : undefined}
           icon={<Target />}
@@ -234,14 +242,53 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 md:space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
-        <div aria-live="polite">
-          <Link href="/jobs" className="font-semibold text-accent">{latest ? latest.total + " open matches →" : "View matches →"}</Link>
-          <p className="text-sm text-muted">{matchError ? "Couldn’t load matches." : active ? "Searching and scoring jobs. Results appear as they’re ready." : run?.status === "failed" ? "Search interrupted. Retry or check run details." : latest?.items[0] ? latest.items[0].job.title + " · " + latest.items[0].job.company : "Search company boards and job feeds with your saved preferences."}</p>
-          <Link className="text-sm underline" href="/settings#research">Adjust search settings</Link>
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-semibold">Open jobs{latest ? " · " + latest.total : ""}</h2>
+              {active && <StatusDot status="running" label={progress ? progress + " is working" : "Search queued"} />}
+            </div>
+            <p className="text-sm text-muted">
+              {prefs?.locations.join(", ") || "All locations"} · {prefs?.internships_only ? "Early career" : "All experience levels"}
+              {prefs && " · Last " + prefs.max_age_days + " days"}
+            </p>
+            {!!prefs?.keywords.length && <p className="break-words text-sm text-muted">Keywords · {prefs.keywords.join(", ")}</p>}
+          </div>
+          <RunButton />
         </div>
-        {matchError ? <button onClick={() => refreshLatest()}>Retry loading</button> : <RunButton />}
-      </div>
+        <div className="p-2" aria-live="polite">
+          {matchError && <p role="alert" className="p-3">Couldn’t refresh jobs. <button className="underline" onClick={() => refreshLatest()}>Retry</button></p>}
+          {!latest && !matchError ? <ListSkeleton rows={3} /> : latest?.items.length ? (
+            latest.items.map((m) => <MatchRow key={m.id} m={m} />)
+          ) : !matchError && (
+            <div className="space-y-2 p-3 text-sm">
+              <p>{active ? "Results appear here as soon as scoring finishes." : !run ? "Search company boards and public feeds using your preferences." :
+                run.status === "failed" ? "Search interrupted. Retry or inspect the run details." : "No open jobs meet your saved filters yet."}</p>
+
+            </div>
+          )}
+        </div>
+        <div className="space-y-2 border-t border-border px-4 py-3 text-sm">
+          {run && <details className="text-muted">
+            <summary className="cursor-pointer">{active ? "Search progress" : "Last run"}{run.status === "failed" ? " · interrupted" :
+              run.status === "awaiting_approval" ? " · waiting for your approval" : ""}
+              {run.stats?.matched != null && " · " + run.stats.matched + " scored"}
+              {run.stats?.shortlisted != null && " · " + run.stats.shortlisted + " shortlisted"}</summary>
+            {scout?.detail && <p className="mt-2 break-words">{scout.detail}</p>}
+            {matcher?.detail && <p className="mt-1">{matcher.detail}</p>}
+            <Link className="underline" href={"/runs/" + run.id}>Review agent steps</Link>
+          </details>}
+          {!active && run && canWiden && latest && latest.total < 5 && !matchError && (
+            <button className="text-left font-medium text-accent underline" disabled={save.isPending || search.isPending}
+              onClick={widenSearch}>Save a 90-day window and search again</button>
+          )}
+          <div className="flex flex-wrap justify-between gap-2">
+            <Link className="text-accent" href="/settings#research">Adjust search settings</Link>
+            <Link href="/jobs" className="font-medium text-accent">All matches →</Link>
+          </div>
+        </div>
+      </Card>
       <UpgradeBanner />
       {/* Greeting row */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -322,32 +369,6 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      {/* Feeds: Just in (2/3) + Follow-ups (1/3) */}
-      <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">
-        <Card className="lg:col-span-2">
-          <AgentCardHeader
-            agent="matcher"
-            title="Just in for you"
-            description="new jobs that fit, the moment I score them"
-            action={<StatusDot status={live ? "running" : "idle"} label={live ? "Live" : "Reconnecting…"} className="shrink-0 pt-1" />}
-          />
-          <div className="p-2" aria-live="polite">
-            {!latest ? (
-              <ListSkeleton rows={3} />
-            ) : latest.items.length === 0 ? (
-              <FeedEmpty agent="scout">No open matches yet. Search jobs or broaden your location and role preferences.</FeedEmpty>
-            ) : (
-              <AnimatePresence initial={false}>
-                {latest.items.map((m) => (
-                  <motion.div key={m.id} layout initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-                    <MatchRow m={m} />
-                  </motion.div>
-                ))}
-              </AnimatePresence>
-            )}
-          </div>
-        </Card>
-
         <Card>
           <AgentCardHeader agent="tracker" title="Follow-ups" description="applied 7+ days ago, no reply yet" />
           <div className="p-2">
@@ -382,7 +403,6 @@ export default function DashboardPage() {
             )}
           </div>
         </Card>
-      </div>
 
       {/* Deeper detail: top matches, where jobs sit, activity and LLM spend */}
       <div className="grid gap-6 lg:grid-cols-3 [&>*]:min-w-0">

@@ -222,9 +222,11 @@ async def run_matcher(state: PipelineState) -> dict:
         embedder = get_embedder()
 
         async with session_scope() as s:
+            # Score the complete verified ID set. Ordering by vector distance can invoke
+            # approximate search before the ID filter and silently lose candidates.
             distance = Job.embedding.cosine_distance(profile_vec)
             rows = (
-                await s.execute(select(Job, distance.label("dist")).where(Job.id.in_(job_ids), Job.legit_status.is_distinct_from("suspicious")).order_by(distance))
+                await s.execute(select(Job, distance.label("dist")).where(Job.id.in_(job_ids), Job.legit_status.is_distinct_from("suspicious"), Job.link_status.is_distinct_from("dead")).order_by(Job.id))
             ).all()
 
         scored = []

@@ -106,3 +106,11 @@ async def test_public_feeds_parse():
     assert m.extra["entry_level"] and is_relevant(m, PREFS, NOW)
     assert remotive[0].remote and is_relevant(remotive[0], PREFS, NOW)
     assert j.company == "J & Co" and j.extra["entry_level"] and is_relevant(j, PREFS, NOW)
+
+
+def test_early_career_levels_and_precise_age_boundary():
+    assert is_relevant(P("Software Engineer I"), PREFS, NOW)
+    assert is_relevant(P("SDE-1"), PREFS, NOW)
+    for title in ("Software Engineer II", "Senior Software Engineer I", "SDE-10"):
+        assert not is_relevant(P(title), PREFS, NOW)
+    assert not is_relevant(P("Data Intern", posted_at=NOW - timedelta(days=14, minutes=1)), PREFS, NOW)

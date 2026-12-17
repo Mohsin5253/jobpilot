@@ -45,6 +45,18 @@ function DemoNote() {
 export function MailCard() {
   const { data: me } = useMe();
   const { data: acct, isLoading } = useMailAccount();
+  const [testing, setTesting] = useState(false);
+  async function testDelivery() {
+    setTesting(true);
+    try {
+      await api.post("/mail-account/test");
+      toast.success("Test accepted by your provider. Check your connected inbox.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not confirm delivery.");
+    } finally {
+      setTesting(false);
+    }
+  }
   const connect = useConnectMail();
   const disconnect = useDisconnectMail();
   const [editing, setEditing] = useState(false);
@@ -121,7 +133,8 @@ export function MailCard() {
                 </button>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" loading={testing} onClick={testDelivery}>Send test to myself</Button>
               <Button size="sm" onClick={() => setEditing(true)}>Change</Button>
               <Button size="sm" variant="danger" onClick={() => disconnect.mutate()} loading={disconnect.isPending}>Disconnect</Button>
             </div>

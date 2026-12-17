@@ -387,3 +387,26 @@ async def test_referral_independent_of_application(authed, monkeypatch):
     authed.headers["authorization"] = f"Bearer {other_user.json()['access_token']}"
     assert (await authed.post(path + "/referral")).status_code == 404
     assert (await authed.patch(endpoint + "/referral", json={"status": "declined"})).status_code == 404
+
+
+async def test_low_scores_are_visible_and_expired_listings_are_not_recounted(authed):
+    from sqlalchemy import text
+    from app.db import session_scope
+
+    await _upload(authed)
+    prefs = (await authed.get("/api/profile")).json()["preferences"]
+    await authed.put("/api/profile", json={"preferences": {**prefs, "min_score": 100}})
+    await authed.post("/api/runs")
+    await _work()
+    path = "/api/matches?stage=found&stage=shortlisted&sort=recent&limit=5"
+    page = (await authed.get(path)).json()
+    assert page["total"] and any(m["score"] < 100 for m in page["items"])
+    async with session_scope() as s:
+        await s.execute(text("UPDATE jobs SET posted_at = now() - interval '14 days 1 hour'"))
+        await s.execute(text("UPDATE job_matches SET stage = 'found'"))
+        await s.execute(text("UPDATE source_targets SET next_due_at = now() + interval '1 hour'"))
+    run = (await authed.post("/api/runs")).json()
+    await _work()
+    assert (await authed.get(path)).json()["total"] == 0
+    assert (await authed.get("/api/stats/overview")).json()["total_matches"] == 0
+    assert (await authed.get("/api/runs/" + run["id"])).json()["stats"].get("matched", 0) == 0

@@ -173,6 +173,8 @@ async def store_postings(postings: list[Posting], now: datetime) -> StoreResult:
             set_={
                 "title": stmt.excluded.title,
                 "location": stmt.excluded.location,
+                "remote": stmt.excluded.remote,
+                "posted_at": func.coalesce(stmt.excluded.posted_at, Job.posted_at),
                 "description": stmt.excluded.description,
                 "url": stmt.excluded.url,
                 "skills": stmt.excluded.skills,

@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from sqlalchemy import Date, cast, func, select
 
 from app.api.deps import SessionDep, UserDep
+from app.services.match_visibility import visible_match
 from app.config import settings
 from app.models import AgentRun, DraftStatus, Job, JobMatch, Notification, QuestionStatus, SkillQuestion, LLMCall, OutreachDraft, Profile, Reminder, Stage
 from app.schemas import AgentCost, DailyPoint, Overview, Preferences, ReminderOut, RunOut
@@ -19,15 +20,17 @@ async def overview(user: UserDep, session: SessionDep) -> Overview:
     since = now - timedelta(days=30)
 
     profile = (await session.execute(select(Profile).where(Profile.user_id == uid))).scalar_one_or_none()
-    min_score = Preferences.model_validate(profile.preferences if profile else {}).min_score
+    prefs = Preferences.model_validate(profile.preferences if profile else {})
+    min_score = prefs.min_score
+    visible = visible_match(now, prefs.max_age_days)
 
     stage_counts = dict(
-        (await session.execute(select(JobMatch.stage, func.count()).where(JobMatch.user_id == uid).group_by(JobMatch.stage))).all()
+        (await session.execute(select(JobMatch.stage, func.count()).join(Job, Job.id == JobMatch.job_id).where(JobMatch.user_id == uid, visible).group_by(JobMatch.stage))).all()
     )
     total, avg_score, strong = (
         await session.execute(
-            select(func.count(), func.coalesce(func.avg(JobMatch.score), 0), func.count().filter(JobMatch.score >= min_score)).where(
-                JobMatch.user_id == uid, JobMatch.stage != Stage.archived
+            select(func.count(), func.coalesce(func.avg(JobMatch.score), 0), func.count().filter(JobMatch.score >= min_score)).join(Job, Job.id == JobMatch.job_id).where(
+                JobMatch.user_id == uid, visible, JobMatch.stage != Stage.archived
             )
         )
     ).one()

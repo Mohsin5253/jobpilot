@@ -14,11 +14,12 @@ from app.llm import CallContext
 from app.schemas import BulletDecision, ContactOut, ContactsOut, DraftOut, JobOut, MatchDetail, MatchOut, MatchPage, MatchUpdate, Preferences, ResumeData, RunOut, TailoredOut
 from app.services.contacts import find_contacts, rank
 from app.services import resume_doc
+from app.services.match_visibility import visible_match
 from app.services.runs import enqueue_run
 
 router = APIRouter(prefix="/matches", tags=["matches"])
 
-ACTIVE_STAGES = (Stage.applied, Stage.interview, Stage.offer)
+
 
 
 DRAFT_FLAGS = ("has_tailored", "pending_draft", "approved_draft", "sent_draft", "proof_views", "proof_last_viewed_at")
@@ -85,13 +86,9 @@ async def list_matches(
     if track:
         base = base.where(Job.track == track)
     if not include_closed:
-        # Not listed by its source for 4+ days -> filled or closed. Jobs you're already pursuing stay visible.
-        base = base.where(or_(Job.last_seen_at >= datetime.now(UTC) - timedelta(days=4), JobMatch.stage.in_(ACTIVE_STAGES)))
-        # Older than your Freshness setting (posted date known): hidden, even if a board still lists it. Jobs you've
-        # shortlisted or are pursuing stay.
         prefs = (await session.execute(select(Profile.preferences).where(Profile.user_id == user.id))).scalar_one_or_none() or {}
         max_age = int(prefs.get("max_age_days") or Preferences.model_fields["max_age_days"].default)
-        base = base.where(or_(Job.posted_at.is_(None), Job.posted_at >= datetime.now(UTC) - timedelta(days=max_age), JobMatch.stage.in_((Stage.shortlisted, *ACTIVE_STAGES))))
+        base = base.where(visible_match(datetime.now(UTC), max_age))
 
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     order = {

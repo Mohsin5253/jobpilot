@@ -249,3 +249,23 @@ async def delete_account(request: Request, response: Response, user: UserDep, se
     await session.execute(delete(User).where(User.id == user.id))  # every table cascades from users
     await session.commit()
     response.delete_cookie(COOKIE_NAME, path="/")
+
+
+@router.post("/mail-account/test")
+async def test_inbox(user: RealUserDep) -> dict:
+    """Send a fixed delivery check only to the connected mailbox."""
+    from app.safety.policy import kill_switch_on
+    from app.services.mailer import send_inbox_alert
+
+    await hit("mail_verify", str(user.id))
+    if await kill_switch_on():
+        raise HTTPException(409, "Sending is paused.")
+    try:
+        sent = await send_inbox_alert(user.id, "JobPilot match alert delivery test",
+                                      "You requested this test of JobPilot match alerts. No application was sent.")
+    except Exception as exc:
+        log.warning("mail.test_failed", error=type(exc).__name__)
+        raise HTTPException(502, "Your provider did not confirm sending. Check your inbox before retrying.") from exc
+    if not sent:
+        raise HTTPException(409, "Save email alerts, check your sending consent and allow time after a recent send.")
+    return {"sent": True}

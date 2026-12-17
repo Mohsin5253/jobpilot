@@ -16,8 +16,10 @@ from sqlalchemy import and_, exists, or_, select
 from app.agents.common import PipelineState, agent_step, bump_stats, load_profile
 from app.config import settings
 from app.db import session_scope
-from app.models import Job, JobMatch, Profile
-from app.services.ingest import claim_due, ensure_user_targets, ingest
+from app.models import Job, JobMatch, Profile, Stage
+from app.schemas import Preferences
+from app.services.ingest import claim_due, ensure_user_targets, ingest, widest
+from app.services.match_visibility import visible_match
 from app.services.job_store import job_as_posting
 from app.sources.base import is_relevant
 
@@ -29,6 +31,7 @@ async def shared_candidates(user_id: uuid.UUID, prefs, profile_vec: list[float],
     filters = [
         Job.last_seen_at >= now - timedelta(days=OPEN_DAYS),
         or_(Job.link_status.is_(None), Job.link_status != "dead"),
+        or_(Job.posted_at.is_(None), Job.posted_at >= now - timedelta(days=prefs.max_age_days)),
         ~exists().where(and_(JobMatch.job_id == Job.id, JobMatch.user_id == user_id)),
     ]
     if since:
@@ -75,7 +78,12 @@ async def run_scout(state: PipelineState) -> dict:
         if not refresh:
             # This user's boards and searches join the shared index; any that are due are fetched now.
             mine = await ensure_user_targets(prefs, resume.skills)
-            fetched = await ingest(await claim_due(len(mine) + 2, only=mine))
+            claimed = await claim_due(len(mine) + 2, only=mine)
+            # Shared target settings can lag a preference edit until the next sync.
+            # Expand this fetch without losing any other user's coverage or bypassing leases.
+            for target in claimed:
+                target.fetch_prefs = widest([prefs, Preferences.model_validate(target.fetch_prefs)])
+            fetched = await ingest(claimed)
             report, merged, dead = fetched.report, fetched.merged, fetched.dead
 
         profile_vec = list(profile.embedding) if profile.embedding is not None else await ensure_profile_embedding(profile.id, resume)
@@ -103,9 +111,8 @@ async def run_scout(state: PipelineState) -> dict:
                             .join(Job, Job.id == JobMatch.job_id)
                             .where(
                                 JobMatch.user_id == uuid.UUID(state["user_id"]),
-                                JobMatch.stage.in_(["found", "shortlisted"]),
-                                Job.last_seen_at >= now - timedelta(days=OPEN_DAYS),
-                                or_(Job.link_status.is_(None), Job.link_status != "dead"),
+                                JobMatch.stage.in_([Stage.found, Stage.shortlisted]),
+                                visible_match(now, prefs.max_age_days),
                             )
                             .order_by(JobMatch.score.desc())
                             .limit(RECHECK_LIMIT)
@@ -115,6 +122,10 @@ async def run_scout(state: PipelineState) -> dict:
         step.detail = (f"{len(new_ids)} new for you" if new_ids else "No new postings") + " from the shared index"
         if recheck and not new_ids:
             step.detail += f" · re-checking your {len(recheck)} open match{'es' if len(recheck) != 1 else ''}"
+        if not new_ids and not recheck:
+            step.detail += f" · No open matches within {prefs.max_age_days} days. Try a wider date range or fewer keywords."
+        if not refresh and not report:
+            step.detail += " · Searched the current index while boards are between refreshes"
         if report:
             step.detail += " · " + ", ".join(f"{k}: {v}" for k, v in report.items())
         extras = [f"{merged} merged from other boards" if merged else "", f"{dead} closed listings dropped" if dead else ""]
