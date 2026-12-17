@@ -149,23 +149,30 @@ async def test_manual_search_uses_new_filters_before_next_target_sync(monkeypatc
 
 
 @respx.mock
-async def test_older_employer_posting_only_visible_after_explicit_widening(monkeypatch):
+async def test_employer_board_postings_stay_open_beyond_the_freshness_window(monkeypatch):
+    """A company board keeps a posting up until it is taken down, so its published date is not a closing signal: a
+    55-day-old Greenhouse job is shown with the default 14-day window. Postings past the 90-day board limit are not."""
     from datetime import UTC, datetime, timedelta
 
     monkeypatch.setattr(settings, "demo_source", False)
     posted = (datetime.now(UTC) - timedelta(days=55)).isoformat()
+    too_old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
     listing = respx.get("https://boards-api.greenhouse.io/v1/boards/acme/jobs").respond(200, json={"jobs": [
         {"id": 1, "title": "Machine Learning Intern", "first_published": posted,
          "absolute_url": "https://acme.example/1", "location": {"name": "Bengaluru, India"}},
+        {"id": 2, "title": "Data Science Intern", "first_published": too_old,
+         "absolute_url": "https://acme.example/2", "location": {"name": "Bengaluru, India"}},
     ]})
     respx.get("https://boards-api.greenhouse.io/v1/boards/acme/jobs/1").respond(200, json={"content": LONG})
+    respx.get("https://boards-api.greenhouse.io/v1/boards/acme/jobs/2").respond(200, json={"content": LONG})
     c = await _user("widen@example.com", greenhouse_boards=["acme"])
-    for days, expected in [(14, 0), (90, 1)]:
+    for days in (14, 90):
         prefs = (await c.get("/api/profile")).json()["preferences"]
         await c.put("/api/profile", json={"preferences": {**prefs, "max_age_days": days}})
         assert (await c.post("/api/runs")).status_code == 202
         run = await claim_next("w")
         assert await execute_run(run.id, run.user_id) in ("completed", "awaiting_approval")
-        assert (await c.get("/api/matches")).json()["total"] == expected
+        page = (await c.get("/api/matches")).json()
+        assert page["total"] == 1 and page["items"][0]["job"]["title"] == "Machine Learning Intern"
     assert listing.call_count == 1
     await c.aclose()

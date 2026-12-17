@@ -240,7 +240,7 @@ function PreferencesCard() {
             </div>
             <Switch checked={prefs.internships_only} onChange={(v) => set("internships_only", v)} label="Internships only" />
           </div>
-          <Field label={`Freshness · last ${prefs.max_age_days} days`} hint="Skip postings older than this. Jobs a source stops listing are hidden as closed.">
+          <Field label={`Freshness · last ${prefs.max_age_days} days`} hint="Skip job-board and feed postings older than this. Company boards (Greenhouse, Lever, Ashby) stay while still listed, up to 90 days. Jobs a source stops listing are hidden as closed.">
             <input type="range" min={7} max={90} step={1} value={prefs.max_age_days} onChange={(e) => set("max_age_days", Number(e.target.value))} className="w-full accent-[var(--accent)]" />
           </Field>
           <Field label={`Minimum fit score · ${prefs.min_score}`} hint="Jobs at or above this get a tailored resume, an application draft and a referral request.">

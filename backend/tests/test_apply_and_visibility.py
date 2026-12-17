@@ -171,3 +171,32 @@ async def test_contacts_endpoint_only_returns_addresses_the_recipient_policy_all
     # The posting's own address is part of the answer even before any lookup ran, with its source.
     posting = (await authed.get(f"/api/matches/{mid}")).json()["job"]
     assert posting["public_recruiter_email"] == "talent@acme.com"
+
+
+# ---------------------------------------------------------------- employer boards vs the freshness window
+
+
+async def test_freshness_window_applies_to_feeds_but_not_to_employer_boards(authed):
+    for name, source, age in [("Boardco", "greenhouse", 40), ("Leverco", "lever", 40), ("Feedco", "adzuna", 40),
+                              ("Oldboardco", "greenhouse", 120), ("Newfeedco", "adzuna", 3)]:
+        mid = await _match(name, stage="found")
+        async with session_scope() as s:
+            m = await s.get(JobMatch, mid)
+            j = await s.get(Job, m.job_id)
+            j.source, j.posted_at = source, NOW - timedelta(days=age)
+    # Default window is 14 days: only the feed posting older than that is hidden, and the board posting past 90 days.
+    assert await _companies(authed, "stage=found") == {"Boardco", "Leverco", "Newfeedco"}
+
+
+async def test_scout_candidates_include_old_employer_board_postings(authed):
+    from app.agents.scout import shared_candidates
+    from app.schemas import Preferences
+
+    async with session_scope() as s:
+        me = (await s.execute(select(User))).scalar_one()
+        for name, source, age in [("Boardco", "greenhouse", 40), ("Feedco", "adzuna", 40), ("Oldboardco", "lever", 120)]:
+            s.add(Job(source=source, external_id=name, company=name, title="Software Engineering Intern", location="Bengaluru, India",
+                      url=f"https://{name.lower()}.example/1", last_seen_at=NOW, posted_at=NOW - timedelta(days=age), embedding=[0.1] * 384))
+    prefs = Preferences(max_age_days=14, locations=[])
+    got = await shared_candidates(me.id, prefs, [0.1] * 384, None, NOW)
+    assert {j.company for j in got} == {"Boardco"}

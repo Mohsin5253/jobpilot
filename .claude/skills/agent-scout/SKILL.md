@@ -37,9 +37,11 @@ Returns `new_job_ids` and `recheck_match_ids` (open matches to re-rank when noth
 - Never fetch or automate LinkedIn, Glassdoor, Indeed, Naukri, Wellfound, Internshala or Unstop. Their postings may
   arrive inside an aggregator's results; they are shown as links only.
 - Respect every source's published rate limit, across all servers (shared token buckets in the egress gate).
-- **Freshness:** postings older than the student's `max_age_days` (default 14) are skipped at fetch and hidden from
-  the list even if a board still lists them; shortlisted and active jobs stay. Jobs a source stops listing for 4 days
-  are hidden as closed.
+- **Freshness:** feed and aggregator postings older than the student's `max_age_days` (default 14) are skipped and
+  hidden from the list; shortlisted and active jobs stay. Employer boards (Greenhouse, Lever, Ashby, career pages) keep
+  a posting open until they remove it, so they use a 90-day limit instead (`match_visibility.EMPLOYER_BOARDS`,
+  `BOARD_MAX_AGE_DAYS`). Jobs a source stops listing for 4 days are hidden as closed. History (applied, interview,
+  offer, rejected) is always listed.
 - Obvious scams (fees, deposits, "earn per day") and dead links never enter the index.
 
 ## AI use

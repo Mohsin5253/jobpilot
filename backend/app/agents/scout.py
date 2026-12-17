@@ -19,7 +19,7 @@ from app.db import session_scope
 from app.models import Job, JobMatch, Profile, Stage
 from app.schemas import Preferences
 from app.services.ingest import claim_due, ensure_user_targets, ingest, widest
-from app.services.match_visibility import visible_match
+from app.services.match_visibility import BOARD_MAX_AGE_DAYS, EMPLOYER_BOARDS, fresh_enough, visible_match
 from app.services.job_store import job_as_posting
 from app.sources.base import is_relevant
 
@@ -31,7 +31,7 @@ async def shared_candidates(user_id: uuid.UUID, prefs, profile_vec: list[float],
     filters = [
         Job.last_seen_at >= now - timedelta(days=OPEN_DAYS),
         or_(Job.link_status.is_(None), Job.link_status != "dead"),
-        or_(Job.posted_at.is_(None), Job.posted_at >= now - timedelta(days=prefs.max_age_days)),
+        fresh_enough(now, prefs.max_age_days),
         ~exists().where(and_(JobMatch.job_id == Job.id, JobMatch.user_id == user_id)),
     ]
     if since:
@@ -46,7 +46,13 @@ async def shared_candidates(user_id: uuid.UUID, prefs, profile_vec: list[float],
         rows = (
             await s.execute(select(Job).where(*filters).order_by(Job.embedding.cosine_distance(profile_vec)).limit(settings.scout_candidates * 4))
         ).scalars().all()
-        keep = [j for j in rows if is_relevant(job_as_posting(j), prefs, now)]
+        # Employer boards are held to the board limit, not the freshness window (see match_visibility).
+        board_prefs = prefs.model_copy(update={"max_age_days": max(prefs.max_age_days, BOARD_MAX_AGE_DAYS)})
+
+        def relevant(j: Job) -> bool:
+            return is_relevant(job_as_posting(j), board_prefs if j.source in EMPLOYER_BOARDS else prefs, now)
+
+        keep = [j for j in rows if relevant(j)]
         if len(keep) < settings.scout_candidates:
             # HNSW post-filtering can exhaust its window on seen or inaccessible jobs.
             # Page through exact distances, retaining the same tenant and freshness rules.
@@ -55,7 +61,7 @@ async def shared_candidates(user_id: uuid.UUID, prefs, profile_vec: list[float],
             stream = await s.stream_scalars(exact.execution_options(yield_per=100))
             try:
                 async for job in stream:
-                    if is_relevant(job_as_posting(job), prefs, now):
+                    if relevant(job):
                         keep.append(job)
                         if len(keep) >= settings.scout_candidates:
                             break
