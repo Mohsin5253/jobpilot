@@ -41,7 +41,7 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
   const recruiters = lookup.data?.contacts.filter(
     (contact) => contact.source === "posting" || contact.department === "hr" ||
       /\b(recruit(?:er|ing|ment)|talent acquisition|human resources|people operations|hr)\b/i.test(contact.position) ||
-      /^(careers?|jobs?|hr|recruit(?:ing|ment)?|talent)(?:[._+-][^@]+)?@/i.test(contact.email),
+      /^(careers?|jobs?|hiring|recruit\w*|talent\w*|hr|people|internships?|campus|joinus|join|apply|resumes?|cv)(?:[._-][^@]+)?@/i.test(contact.email),
   );
   const recruiterLookup = (
     <div className="space-y-2">
@@ -93,7 +93,7 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
         ) : !draft ? (
           <div className="space-y-3 text-[13.5px] text-text-2">
             {recruiterLookup}
-            <p>To apply by email, JobPilot first tailors your resume to this job and drafts a short email to the recruiter. It takes a few seconds, and you review both before anything is sent.</p>
+            <p>To apply by email, JobPilot first tailors your resume to this job and drafts a short email to the recruiter. You can review both before sending.</p>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => prepare.mutate(m.id)} loading={prepare.isPending}>
                 <Sparkles /> Tailor resume & draft email
