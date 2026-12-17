@@ -49,6 +49,22 @@ ACTIVE_DAYS = 30  # users who haven't opened the app in a month stop driving fet
 _last_sync: float | None = None
 
 
+# Public company boards every account's index includes, whatever is in its Settings (a student can still add or remove
+# their own). Each token was checked live against its provider's public API: the board belongs to the named company
+# and lists roles in India or open to India. Aimed at data, AI and software roles; the Scout still ranks the index
+# against each student's resume, so a board outside their field only costs a fetch.
+EXTRA_BOARDS: list[tuple[str, str]] = [
+    ("lever", "fampay"), ("ashby", "atlan"), ("greenhouse", "netskope"), ("greenhouse", "deliveroo"),
+    ("greenhouse", "okta"), ("greenhouse", "coinbase"),
+    ("greenhouse", "zscaler"), ("greenhouse", "fivetran"), ("greenhouse", "sigmoid"), ("greenhouse", "singlestore"),
+    ("greenhouse", "anthropic"), ("greenhouse", "togetherai"), ("greenhouse", "sumologic"), ("greenhouse", "newrelic"),
+    ("greenhouse", "turing"), ("greenhouse", "razorpaysoftwareprivatelimited"), ("greenhouse", "agoda"),
+    ("greenhouse", "observeai"),
+    ("ashby", "supabase"), ("ashby", "snowflake"), ("ashby", "elevenlabs"), ("ashby", "thoughtworks"),
+    ("ashby", "anyscale"), ("ashby", "cohere"), ("ashby", "openai"), ("ashby", "redis"), ("ashby", "quora"),
+]
+
+
 def _quota(name: str) -> bool:
     return bool(getattr(SOURCES.get(name), "quota_limited", False))
 
@@ -68,8 +84,7 @@ def wanted_targets(prefs: Preferences, skills: list[str] | None) -> list[tuple[s
             out.append((src.name, FEED))
     # Include new public boards for existing profiles too. Do not change saved board lists.
     if prefs.public_job_feeds and settings.public_feeds_enabled and settings.seed_company_boards:
-        out.extend([("lever", "fampay"), ("ashby", "atlan"), ("greenhouse", "netskope"),
-                    ("greenhouse", "deliveroo"), ("greenhouse", "okta"), ("greenhouse", "coinbase")])
+        out.extend(EXTRA_BOARDS)
     return list(dict.fromkeys(out))
 
 

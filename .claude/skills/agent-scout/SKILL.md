@@ -42,6 +42,11 @@ Returns `new_job_ids` and `recheck_match_ids` (open matches to re-rank when noth
   a posting open until they remove it, so they use a 90-day limit instead (`match_visibility.EMPLOYER_BOARDS`,
   `BOARD_MAX_AGE_DAYS`). Jobs a source stops listing for 4 days are hidden as closed. History (applied, interview,
   offer, rejected) is always listed.
+- **Supply:** every account's index includes `ingest.EXTRA_BOARDS`, a curated list of public Greenhouse/Lever/Ashby boards
+  (AI, data and software employers hiring in India), each checked live. Add a board only after probing its public API
+  and confirming the company name. "Internships & entry-level only" keeps just early-career titles (about 14 roles
+  across the default boards, against 600+ India/remote roles with it off); the Matcher's `level_factor` already marks
+  senior titles and 3+ year requirements down, and the Scout step tells the student when that switch is why a list is empty.
 - Obvious scams (fees, deposits, "earn per day") and dead links never enter the index.
 
 ## AI use

@@ -176,3 +176,33 @@ async def test_employer_board_postings_stay_open_beyond_the_freshness_window(mon
         assert page["total"] == 1 and page["items"][0]["job"]["title"] == "Machine Learning Intern"
     assert listing.call_count == 1
     await c.aclose()
+
+
+def test_extra_company_boards_are_in_every_accounts_targets(monkeypatch):
+    """The curated boards (AI, data and software employers hiring in India) join every account's index, with no
+    duplicates and lower-case tokens, so a student with a thin Settings list still has supply to match against."""
+    from app.schemas import Preferences
+    from app.services.ingest import EXTRA_BOARDS, wanted_targets
+
+    monkeypatch.setattr(settings, "public_feeds_enabled", True)
+    monkeypatch.setattr(settings, "seed_company_boards", True)
+    targets = wanted_targets(Preferences(), [])
+    assert all(board in targets for board in EXTRA_BOARDS)
+    assert len(set(EXTRA_BOARDS)) == len(EXTRA_BOARDS)
+    assert all(tok == tok.lower() and src in {"greenhouse", "lever", "ashby"} for src, tok in EXTRA_BOARDS)
+    monkeypatch.setattr(settings, "seed_company_boards", False)
+    assert not any(board in wanted_targets(Preferences(), []) for board in EXTRA_BOARDS)
+
+
+@respx.mock
+async def test_empty_scout_explains_the_entry_level_switch(monkeypatch):
+    monkeypatch.setattr(settings, "demo_source", False)
+    c = await _user("hint@example.com", greenhouse_boards=[], lever_boards=[], ashby_boards=[], public_job_feeds=False)
+    assert (await c.post("/api/runs")).status_code == 202
+    run = await claim_next("w")
+    await execute_run(run.id, run.user_id)
+    async with session_scope() as s:
+        steps = (await s.execute(select(AgentRun).where(AgentRun.id == run.id))).scalar_one().steps
+    scout = next(x for x in steps if x["agent"] == "scout")
+    assert "Internships & entry-level only" in scout["detail"]
+    await c.aclose()

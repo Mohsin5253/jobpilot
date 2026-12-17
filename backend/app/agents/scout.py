@@ -130,6 +130,9 @@ async def run_scout(state: PipelineState) -> dict:
             step.detail += f" · re-checking your {len(recheck)} open match{'es' if len(recheck) != 1 else ''}"
         if not new_ids and not recheck:
             step.detail += f" · No open matches within {prefs.max_age_days} days. Try a wider date range or fewer keywords."
+            if prefs.internships_only:
+                step.detail += (" Only internship and entry-level titles are kept: turn off 'Internships & entry-level only' in"
+                                " Settings to see every role (senior ones still rank low).")
         if not refresh and not report:
             step.detail += " · Searched the current index while boards are between refreshes"
         if report:
