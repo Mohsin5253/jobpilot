@@ -166,7 +166,7 @@ class Settings(BaseSettings):
     inbound_email_domain: str | None = None  # e.g. alerts.yourdomain.in -> alerts+<token>@alerts.yourdomain.in
     inbound_email_secret: str | None = None
     source_timeout_s: float = 20.0
-    source_cache_s: float = 90.0  # every user polling the same board within this window shares one fetch
+    source_cache_s: float = 0.0  # shared DB leases avoid retaining full board responses in RAM
 
     # Pipeline knobs
     llm_score_top_k: int = 25  # only the top-K by vector similarity get an LLM fit review
@@ -180,7 +180,7 @@ class Settings(BaseSettings):
 
     # Shared ingestion: every board / feed / search is fetched once for all users who want it.
     ingest_max_targets_per_tick: int = 120  # per worker per minute; more replicas = more throughput
-    ingest_concurrency: int = 16
+    ingest_concurrency: int = 2  # large employer feeds share memory with the API
     fanout_min_semantic: float = 15.0  # a new job wakes a user's agents if it's at least this close to their resume (0-100)
     scout_candidates: int = 200  # jobs from the shared index the Scout hands the Matcher per run
 

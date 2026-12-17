@@ -167,28 +167,31 @@ class GreenhouseSource:
                 j for j in listed
                 if title_location_ok(j.get("title", ""), (j.get("location") or {}).get("name", ""), _is_remote((j.get("location") or {}).get("name", "")), prefs)
             ][: prefs.max_jobs_per_source]
-            details = await asyncio.gather(
-                *(get_json(client, f"{self.BASE.format(token=token)}/jobs/{j['id']}") for j in keep), return_exceptions=True
-            )
+            # Release raw descriptions between batches, even on boards with hundreds of roles.
             out = []
-            for j, d in zip(keep, details):
-                content = d.get("content", "") if isinstance(d, dict) else ""
-                desc = html_to_text(content)
-                loc = (j.get("location") or {}).get("name", "")
-                out.append(
-                    Posting(
-                        source=self.name,
-                        external_id=f"{token}:{j['id']}",
-                        company=clean_company((d.get("company_name") if isinstance(d, dict) else None) or j.get("company_name") or company),
-                        title=j.get("title", "").strip(),
-                        location=loc,
-                        remote=_is_remote(loc, j.get("title", "")),
-                        url=j.get("absolute_url", ""),
-                        description=desc,
-                        recruiter_email=find_recruiter_email(desc),
-                        posted_at=_parse_dt(j.get("first_published") or j.get("updated_at")),
-                    )
+            for start in range(0, len(keep), 4):
+                batch = keep[start : start + 4]
+                details = await asyncio.gather(
+                    *(get_json(client, f"{self.BASE.format(token=token)}/jobs/{j['id']}") for j in batch), return_exceptions=True
                 )
+                for j, d in zip(batch, details):
+                    content = d.get("content", "") if isinstance(d, dict) else ""
+                    desc = html_to_text(content)
+                    loc = (j.get("location") or {}).get("name", "")
+                    out.append(
+                        Posting(
+                            source=self.name,
+                            external_id=f"{token}:{j['id']}",
+                            company=clean_company((d.get("company_name") if isinstance(d, dict) else None) or j.get("company_name") or company),
+                            title=j.get("title", "").strip(),
+                            location=loc,
+                            remote=_is_remote(loc, j.get("title", "")),
+                            url=j.get("absolute_url", ""),
+                            description=desc,
+                            recruiter_email=find_recruiter_email(desc),
+                            posted_at=_parse_dt(j.get("first_published") or j.get("updated_at")),
+                        )
+                    )
             return out
 
         return await _gather_boards(prefs.greenhouse_boards, board)

@@ -114,3 +114,24 @@ def test_early_career_levels_and_precise_age_boundary():
     for title in ("Software Engineer II", "Senior Software Engineer I", "SDE-10"):
         assert not is_relevant(P(title), PREFS, NOW)
     assert not is_relevant(P("Data Intern", posted_at=NOW - timedelta(days=14, minutes=1)), PREFS, NOW)
+
+
+async def test_greenhouse_limits_parallel_descriptions(monkeypatch):
+    import asyncio
+
+    active = peak = 0
+
+    async def fetch(client, url):
+        nonlocal active, peak
+        if url.endswith("/jobs"):
+            return {"jobs": [{"id": i, "title": "Software Engineer Intern", "location": {"name": "Bengaluru"}, "absolute_url": f"https://example.org/{i}"} for i in range(11)]}
+        active += 1
+        peak = max(active, peak)
+        await asyncio.sleep(0)
+        active -= 1
+        return {"content": "Example"}
+
+    monkeypatch.setattr("app.sources.providers.get_json", fetch)
+    jobs = await GreenhouseSource().fetch(None, Preferences(greenhouse_boards=["example"]))
+    assert len(jobs) == 11
+    assert peak <= 4
