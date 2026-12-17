@@ -343,7 +343,7 @@ export function useResearchNow() {
 export function useSendApplication() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; to_email?: string; subject?: string; email_body?: string; linkedin_note?: string }) =>
+    mutationFn: ({ id, ...body }: { id: string; to_email?: string; subject?: string; email_body?: string; linkedin_note?: string; automate?: "automate" }) =>
       api.post<DraftWithJob>(`/drafts/${id}/send`, body),
     onSuccess: (d) => {
       if (d.kind === "referral") toast.success(`Referral request sent to ${d.to_email}`);

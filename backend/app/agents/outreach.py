@@ -1,8 +1,4 @@
-"""Outreach: per tailored job, an application email + LinkedIn note to the best real contact, and a
-referral request (referrals are a small share of applications but an outsized share of hires). The
-referral goes to a real, publicly listed employee in the role's team when one is known; otherwise it is a
-note the student sends to an alum themselves. LinkedIn is never automated. Drafts are created as
-`pending`: nothing leaves the system until the user approves it."""
+"""Prepare application drafts and queue verified employee contacts for referral approval."""
 
 import asyncio
 import uuid
@@ -15,6 +11,7 @@ from app.agents.common import safe_job, PipelineState, agent_step, bump_stats, c
 from app.agents.guard import check_freeform, resume_skillset
 from app.db import session_scope
 from app.safety import untrusted
+from app.safety.recipients import contact_ok
 from app.llm import CallContext, LLMOutputError, LLMUnavailable, get_llm
 from app.logging import log
 from app.models import CompanyContact, DraftStatus, Job, JobMatch, OutreachDraft
@@ -38,14 +35,6 @@ Only mention skills, projects and results that appear in the material provided. 
 If a recipient is named, greet them by first name and write to them as someone senior at the company who
 could point the candidate to the right team. Do not claim to know anything about them (no talks, posts,
 papers or projects of theirs) beyond their name and role. Otherwise greet the company's hiring team."""
-
-
-REFERRAL_SYSTEM = """You write a short, polite referral request from a candidate to an employee at a company.
-4 lines at most. Say who the candidate is (education only if provided) and which role they are applying for. Cite one
-concrete, relevant thing from their own experience. Ask whether the person would be open to referring them,
-if comfortable after reviewing the resume. Offer to share it and thank them. No flattery, no pressure, nothing
-invented, no claims about the recipient. Sign off with the candidate's first name. Also give a LinkedIn
-version under 300 characters."""
 
 
 # What hiring teams in each field look for in a first email from an intern or fresher (used by the AI draft and the
@@ -138,37 +127,15 @@ def referral_template(resume: ResumeData, match: JobMatch, bullets: list[dict], 
     return OutreachOutput(subject=f"Referral for {job.title}?"[:70], email_body="\n".join(body), linkedin_note=note[:300])
 
 
-async def referral_one(match: JobMatch, resume: ResumeData, resume_text: str, ctx: CallContext, person: CompanyContact | None) -> OutreachOutput:
-    bullets = _usable((match.tailored.bullets if match.tailored else []) or [])
-    job = match.job
-    to = f"Recipient: {person.first_name}, {person.position or 'employee'} at {job.company}\n" if person and person.first_name else f"Recipient: an alum or employee at {job.company} (name unknown)\n"
-    try:
-        out = await get_llm().structured(
-            agent="outreach",
-            tier="smart",
-            system=REFERRAL_SYSTEM,
-            prompt=(
-                to
-                + f"Candidate: {resume.name}\nEducation: {'; '.join(f'{e.degree} {e.school}'.strip() for e in resume.education) or 'n/a'}\n"
-                + f"Role: {job.title} at {job.company}\nRelevant experience (factual):\n"
-                + "\n".join(f"- {b['rewritten']}" for b in bullets[:3])
-            ),
-            schema=OutreachOutput,
-            ctx=ctx,
-            max_tokens=3000,
-        )
-    except (LLMUnavailable, LLMOutputError):
-        return referral_template(resume, match, bullets, person)
-    if check_freeform(f"{out.email_body}\n{out.linkedin_note}", resume_skillset(resume, resume_text)):
-        return referral_template(resume, match, bullets, person)
-    out.linkedin_note = out.linkedin_note[:300]
-    return out
+def verified_referral_contact(contact: CompanyContact) -> bool:
+    verdict = contact_ok(contact.email, contact.source, contact.domain, contact.verification, contact.confidence, contact.sources)
+    return contact.kind == "person" and verdict.allowed and verdict.basis in {"company_page", "hunter"}
 
 
 def referral_person(ranked: list[CompanyContact], recipient: CompanyContact | None) -> CompanyContact | None:
     """A real person who isn't the application's recipient and isn't an executive: a peer who can refer."""
     for c in ranked:
-        if c.kind == "person" and c is not recipient and c.seniority != "executive" and c.first_name:
+        if c.kind == "person" and c is not recipient and c.seniority != "executive" and c.first_name and verified_referral_contact(c):
             return c
     return None
 
@@ -260,11 +227,10 @@ async def run_outreach(state: PipelineState) -> dict:
         ccs = [cc for _, cc, _ in found]
         referrers = [p for _, _, p in found]
         drafts = await asyncio.gather(*(draft_one(m, resume, profile.resume_text, ctx_of(state), r) for m, r in zip(matches, recipients)))
-        referrals = await asyncio.gather(*(referral_one(m, resume, profile.resume_text, ctx_of(state), p) for m, p in zip(matches, referrers)))
         proof_url = await proof_link(profile)
         draft_ids: list[str] = []
         async with session_scope() as s:
-            for m, d, r, cc, ref, p in zip(matches, drafts, recipients, ccs, referrals, referrers):
+            for m, d, r, cc, p in zip(matches, drafts, recipients, ccs, referrers):
                 row = OutreachDraft(
                     id=uuid.uuid4(),
                     user_id=uuid.UUID(state["user_id"]),
@@ -285,7 +251,7 @@ async def run_outreach(state: PipelineState) -> dict:
                     OutreachDraft.match_id == m.id, OutreachDraft.kind == "referral",
                     OutreachDraft.status.in_([DraftStatus.pending, DraftStatus.approved, DraftStatus.sent]),
                 ).limit(1))
-                if existing:
+                if existing or p is None:
                     continue
                 ref_row = OutreachDraft(
                     id=uuid.uuid4(),
@@ -293,11 +259,11 @@ async def run_outreach(state: PipelineState) -> dict:
                     match_id=m.id,
                     run_id=uuid.UUID(state["run_id"]),
                     kind="referral",
-                    subject=ref.subject,
-                    email_body=with_proof(ref.email_body, proof_url),
-                    linkedin_note=ref.linkedin_note,
-                    to_email=p.email if p else None,
-                    contact_id=p.id if p else None,
+                    subject="",
+                    email_body="",
+                    linkedin_note="",
+                    to_email=p.email,
+                    contact_id=p.id,
                     status=DraftStatus.pending,
                 )
                 s.add(ref_row)
@@ -306,7 +272,7 @@ async def run_outreach(state: PipelineState) -> dict:
         reached = sum(1 for r in recipients if r)
         named = sum(1 for p in referrers if p)
         step.detail = (
-            f"Drafted {len(matches)} applications + {len(draft_ids) - len(matches)} referral requests · {reached} addressed to a real contact "
+            f"Drafted {len(matches)} applications + {len(draft_ids) - len(matches)} referral contacts for review · {reached} addressed to a real contact "
             f"({people} senior people) · {named} referral(s) to a named employee · waiting for your approval"
         )
         await bump_stats(state["run_id"], drafts=len(draft_ids))

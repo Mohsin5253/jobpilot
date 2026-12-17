@@ -7,6 +7,7 @@ import { useT } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Reviewer, type ApproveWith, type DraftEdits } from "@/components/approvals/reviewer";
+import { ReferralApproval } from "@/components/jobs/referral-dialog";
 import { Badge } from "@/components/ui/badge";
 import { buttonClass } from "@/components/ui/button";
 import { Card, Panel } from "@/components/ui/card";
@@ -113,7 +114,9 @@ export default function ApprovalsPage() {
   const reject = (reason: string) => current && decide.mutate({ id: current.id, decision: "reject", reason }, { onSuccess: advance });
 
   const reviewer = (onClose?: () => void) =>
-    current && (
+    current && ((current.kind === "referral" && (current.status === "pending" || current.status === "approved")) ? (
+      <ReferralApproval key={current.id} draft={current} onDone={advance} />
+    ) : (
       <Reviewer
         key={view}
         draft={current}
@@ -126,7 +129,7 @@ export default function ApprovalsPage() {
         smtp={!!config?.smtp_enabled}
         onClose={onClose}
       />
-    );
+    ));
 
   return (
     <div>

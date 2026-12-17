@@ -130,7 +130,7 @@ async def get_match(match_id: uuid.UUID, user: UserDep, session: SessionDep) -> 
 
 @router.post("/{match_id}/referral", response_model=DraftOut)
 async def prepare_referral(match_id: uuid.UUID, user: UserDep, session: SessionDep) -> DraftOut:
-    from app.agents.outreach import referral_template
+    from app.agents.outreach import referral_person
     from app.api.routes.drafts import _block_scams
 
     # Serialize requests from multiple tabs and the outreach worker on this match.
@@ -147,10 +147,12 @@ async def prepare_referral(match_id: uuid.UUID, user: UserDep, session: SessionD
     profile = await session.scalar(select(Profile).where(Profile.user_id == user.id))
     if not profile or not profile.resume:
         raise HTTPException(409, "Add your resume before requesting a referral")
-    bullets = [b for b in (m.tailored.bullets or []) if not b.get("declined") and not b.get("reverted")] if m.tailored else []
-    message = referral_template(ResumeData.model_validate(profile.resume), m, bullets, None)
-    draft = OutreachDraft(user_id=user.id, match_id=m.id, kind="referral", subject=message.subject,
-                          email_body=message.email_body, linkedin_note=message.linkedin_note, contact=None)
+    contacts = await find_contacts(m.job, CallContext(user_id=user.id))
+    person = referral_person(contacts, None)
+    if person is None:
+        raise HTTPException(422, "No publicly verified employee work email was found")
+    draft = OutreachDraft(user_id=user.id, match_id=m.id, kind="referral", subject="",
+                          email_body="", linkedin_note="", contact=await session.get(CompanyContact, person.id), to_email=person.email)
     session.add(draft)
     await session.flush()
     result = DraftOut.model_validate(draft)

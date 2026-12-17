@@ -11,7 +11,7 @@ from app.api.deps import SessionDep, UserDep
 from app.api.routes.matches import apply_stage
 from app.models import CompanyContact, Consent, DraftStatus, Job, JobMatch, OutreachDraft, Stage, TailoredResume, User
 from app.services import quota
-from app.schemas import ContactOut, DraftDecision, DraftEdit, DraftWithJob
+from app.schemas import ContactOut, DraftDecision, DraftEdit, DraftWithJob, ResumeData
 from app.safety.policy import PolicyDenied
 from app.services.applications import BelowTarget, NotSendable, send_application
 from app.services.mailer import SendTooSoon, user_sender
@@ -24,6 +24,8 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 async def _apply_edits(session, d: OutreachDraft, body: DraftEdit) -> None:
     edits = body.model_dump(exclude_none=True, exclude={"decision", "reason"})
+    if d.kind == "referral" and edits:
+        raise HTTPException(422, "Referral contacts and messages cannot be edited")
     if "subject" in edits and any(c in edits["subject"] for c in ("\r", "\n", "\x00")):
         raise HTTPException(422, "Use a single line for the subject")
     if "contact_id" in edits:
@@ -142,6 +144,8 @@ async def list_drafts(user: UserDep, session: SessionDep, status: str | None = "
 async def approve(session, user: User, d: OutreachDraft, m: JobMatch, j: Job, channel: str = "web", request: Request | None = None) -> None:
     """The one way a draft becomes approved (web or WhatsApp): scam block, daily quota, send-worthiness and the
     audit event, then the run resumes once its last draft is decided."""
+    if d.kind == "referral" and channel != "referral_automate":
+        raise HTTPException(409, "Review the employee email and explicitly choose Automate")
     _block_scams(j)
     await quota.consume(session, user)
     d.send_worthiness = (await quota.draft_worthiness(session, d, m, j))[0]
@@ -227,8 +231,12 @@ async def mark_sent(draft_id: uuid.UUID, user: UserDep, session: SessionDep) -> 
     return _with_job(d, m, j)
 
 
+class SendDraft(DraftEdit):
+    automate: Literal["automate"] | None = None
+
+
 @router.post("/{draft_id}/send", response_model=DraftWithJob)
-async def send(draft_id: uuid.UUID, body: DraftEdit, user: UserDep, session: SessionDep, request: Request) -> DraftWithJob:
+async def send(draft_id: uuid.UUID, body: SendDraft, user: UserDep, session: SessionDep, request: Request) -> DraftWithJob:
     """One click: approve (if still pending) and email the application with the tailored resume
     attached, from your own mailbox (connected in Settings)."""
     if await user_sender(user.id) is None:
@@ -236,16 +244,41 @@ async def send(draft_id: uuid.UUID, body: DraftEdit, user: UserDep, session: Ses
     d, m, j = await _load(session, user.id, draft_id)
     if d.status not in (DraftStatus.pending, DraftStatus.approved):
         raise HTTPException(409, f"Draft already {d.status}")
+    channel = "web"
+    if d.kind == "referral":
+        from app.agents.outreach import referral_template, verified_referral_contact
+        from app.models import Profile
+
+        if body.automate != "automate" or not body.to_email or body.to_email != d.to_email:
+            raise HTTPException(409, "Confirm Automate for this exact employee email first")
+        if not d.contact or d.contact.email != d.to_email or not verified_referral_contact(d.contact):
+            raise HTTPException(422, "A publicly verified employee work email is required")
+        if body.model_dump(exclude_none=True, exclude={"automate", "to_email"}):
+            raise HTTPException(422, "Automate only applies to the verified contact")
+        channel = "referral_automate"
+        if d.status == DraftStatus.approved and d.approval_channel != channel:
+            from app.safety import mandates
+
+            await mandates.void(session, d.id, "renewed referral approval")
+            await quota.refund(session, user.id)
+            d.status = DraftStatus.pending
+        if d.status == DraftStatus.pending:
+            profile = await session.scalar(select(Profile).where(Profile.user_id == user.id))
+            message = referral_template(ResumeData.model_validate(profile.resume or {}), m, [], d.contact)
+            d.subject, d.email_body, d.linkedin_note = message.subject, message.email_body, ""
+            d.cc_email = None
+    body = DraftEdit.model_validate(body.model_dump(exclude={"automate"}))
     _block_scams(j)
     if d.status == DraftStatus.approved and any(
         getattr(d, key) != value for key, value in body.model_dump(exclude_none=True).items()
     ):
         raise HTTPException(409, "Save changes and approve the edited draft before sending")
-    await _apply_edits(session, d, body)
+    if d.kind != "referral":
+        await _apply_edits(session, d, body)
     if not d.to_email:
         raise HTTPException(422, "Add the recipient's email address first")
     if d.status == DraftStatus.pending:
-        await approve(session, user, d, m, j, "web", request)
+        await approve(session, user, d, m, j, channel, request)
     await session.commit()
     try:
         await send_application(d.id)

@@ -179,7 +179,7 @@ async def test_draft_recipient_and_apply(authed):
     await authed.post("/api/runs")
     await _work()
     drafts = (await authed.get("/api/drafts")).json()
-    assert {d["kind"] for d in drafts} == {"application", "referral"}  # every application comes with a referral request
+    assert {d["kind"] for d in drafts} == {"application"}
     with_email = [d for d in drafts if d["recruiter_email"] and d["kind"] == "application"]
     assert all(d["to_email"] == d["recruiter_email"] for d in with_email)  # pre-filled from the posting
     assert all(d["contact"]["source"] == "posting" and d["contact"]["sources"] for d in with_email)  # recipient carries its source
@@ -347,38 +347,43 @@ async def test_a_run_that_keeps_crashing_the_worker_is_failed_not_retried_foreve
 
 async def test_referral_independent_of_application(authed, monkeypatch):
     from unittest.mock import AsyncMock
-    from app.agents import approval
+    from app.api.routes import drafts as draft_routes, matches
+    from app.db import session_scope
+    from app.models import CompanyContact
+
+    async with session_scope() as session:
+        person = CompanyContact(
+            domain="example.org", email="alum@example.org", first_name="Alex", kind="person",
+            source="website", sources=[{"uri": "https://example.org/team"}],
+        )
+        session.add(person)
 
     await _upload(authed)
     await authed.post("/api/runs")
     await _work()
     drafts = (await authed.get("/api/drafts")).json()
-    ref = next(d for d in drafts if d["kind"] == "referral")
-    path = f"/api/matches/{ref['match_id']}"
+    path = f"/api/matches/{drafts[0]['match_id']}"
     before = (await authed.get(path)).json()
+    monkeypatch.setattr(matches, "find_contacts", AsyncMock(return_value=[person]))
+    created = await authed.post(path + "/referral")
+    assert created.status_code == 200, created.text
+    ref = created.json()
+    assert ref["to_email"] == person.email and not ref["email_body"]
     assert (await authed.post(path + "/referral")).json()["id"] == ref["id"]
     endpoint = f"/api/drafts/{ref['id']}"
-    assert (await authed.patch(endpoint, json={"subject": "Hello\nBcc: other@example.org"})).status_code == 422
-    assert (await authed.patch(endpoint + "/referral", json={"status": "referred"})).status_code == 409
-    assert (await authed.post(endpoint + "/decision", json={"decision": "approve", "to_email": "alum@example.org"})).status_code == 200
-    for d in drafts:
-        if d != ref:
-            await authed.post(f"/api/drafts/{d['id']}/decision", json={"decision": "reject", "reason": "Skipping this role"})
+    assert (await authed.patch(endpoint, json={"to_email": "another@example.org"})).status_code == 422
+    assert (await authed.post(endpoint + "/decision", json={"decision": "approve"})).status_code == 409
     sender = AsyncMock()
-    monkeypatch.setattr(approval, "user_sender", AsyncMock(return_value=True))
-    monkeypatch.setattr(approval, "send_application", sender)
-    await _work()
+    monkeypatch.setattr(draft_routes, "user_sender", AsyncMock(return_value=True))
+    monkeypatch.setattr(draft_routes, "send_application", sender)
+    for body in ({"to_email": person.email}, {"to_email": "another@example.org", "automate": "automate"}):
+        assert (await authed.post(endpoint + "/send", json=body)).status_code == 409
     sender.assert_not_awaited()
-    assert (await authed.post(endpoint + "/mark-sent")).status_code == 200
-    assert (await authed.patch(endpoint + "/referral", json={"status": "referred"})).status_code == 200
-    after = (await authed.get(path)).json()
-    assert after["stage"] == before["stage"] and not after["sent_draft"]
-    assert next(d for d in after["drafts"] if d["id"] == ref["id"])["referral_status"] == "referred"
-    other = next(d for d in drafts if d["kind"] == "referral" and d != ref)
-    create = f"/api/matches/{other['match_id']}/referral"
-    new = (await authed.post(create)).json()
-    assert new["id"] != other["id"] and other["company"] in new["email_body"]
-    assert (await authed.post(create)).json()["id"] == new["id"]
+    response = await authed.post(endpoint + "/send", json={"to_email": person.email, "automate": "automate"})
+    assert response.status_code == 200, response.text
+    assert "referring" in response.json()["email_body"]
+    sender.assert_awaited_once()
+    assert (await authed.get(path)).json()["stage"] == before["stage"]
 
     # A second student cannot read, create, or change the first student's referral.
     other_user = await authed.post("/api/auth/register", json={

@@ -98,15 +98,14 @@ async def test_codeforces_rating_is_linked(authed):
 # ---------- referrals, quality gate, ghost jobs ----------
 
 
-async def test_every_application_comes_with_a_guarded_referral_request(authed):
+async def test_outreach_does_not_queue_referral_without_verified_employee(authed):
     await _upload(authed)
     await authed.post("/api/runs")
     await _work()
     drafts = (await authed.get("/api/drafts")).json()
     apps = [d for d in drafts if d["kind"] == "application"]
     refs = [d for d in drafts if d["kind"] == "referral"]
-    assert apps and len(refs) == len(apps)
-    assert all("refer" in d["email_body"].lower() for d in refs)
+    assert apps and not refs
 
 
 async def test_weekly_cap_limits_tailoring(authed):

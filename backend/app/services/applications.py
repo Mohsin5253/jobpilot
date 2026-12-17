@@ -92,12 +92,19 @@ async def send_application(draft_id: uuid.UUID, wait: bool = False, channel: str
         profile = (await s.execute(select(Profile).where(Profile.user_id == draft.user_id))).scalar_one()
         if draft.status != DraftStatus.approved:
             raise NotSendable(f"Only an approved draft can be sent (this one is {draft.status})")
+        if draft.kind == "referral" and draft.approval_channel != "referral_automate":
+            raise NotSendable("Explicit Automate approval is required for referrals")
         if match.job.legit_status == "suspicious":  # defence in depth: the routes and a database trigger refuse these too
             raise PermissionError("This posting was flagged as a likely scam and can't be sent")
         resume = ResumeData.model_validate(profile.resume or {})
         check_target(resume, match, profile.preferences or {})  # only a resume that reached the target is sent
         payload, doc = await build_payload(s, draft, match, profile)
         contact = await s.get(CompanyContact, draft.contact_id) if draft.contact_id else None
+        if draft.kind == "referral":
+            from app.agents.outreach import verified_referral_contact
+
+            if not contact or contact.email.strip().lower() != payload.to or not verified_referral_contact(contact):
+                raise NotSendable("The referral recipient must be a publicly verified employee")
         rv = recipient_ok(payload.to, job_recruiter_email=match.job.recruiter_email, job_url=match.job.url, company_domain=match.job.company_domain, contact=contact)
         if not rv.allowed:
             raise NotSendable(f"Not sent: the recipient isn't allowed ({rv.reason}). Choose another contact or type the address yourself.")
