@@ -9,11 +9,13 @@ import asyncio
 import hashlib
 import math
 import re
+import threading
 from functools import lru_cache
 
 from app.config import settings
 from app.logging import log
 
+_INFERENCE_LOCK = threading.Lock()
 _TOKEN = re.compile(r"[a-z0-9+#]+")
 
 
@@ -45,7 +47,10 @@ class Embedder:
     def _embed_sync(self, texts: list[str]) -> list[list[float]]:
         if self._model is None:
             return [_hash_embed(t, self.dim) for t in texts]
-        return [v.tolist() for v in self._model.embed(texts, batch_size=32)]
+        # The embedded worker shares a 512 MiB instance with API searches.
+        # Serialize inside the worker thread so cancellation cannot overlap inference.
+        with _INFERENCE_LOCK:
+            return [v.tolist() for v in self._model.embed(texts, batch_size=1)]
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
