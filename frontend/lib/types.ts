@@ -134,6 +134,12 @@ export interface Job {
   /** The Verifier's verdict; null until it has checked this job. */
   legit_status: "verified" | "caution" | "suspicious" | null;
   legit_reasons: string[];
+  company_domain: string | null;
+  /** The page to apply on, chosen by the API: the company's own site, its hosted job board, or a job-board listing. */
+  apply_url: string | null;
+  apply_kind: "company" | "ats" | "listing" | "none";
+  /** The posting's recruiter address, only when it is fit to show (never an accommodations, fraud, free-mail or lookalike address). */
+  public_recruiter_email: string | null;
 }
 
 export interface Match {
@@ -196,6 +202,10 @@ export interface Contact {
   verification: string;
   sources: { uri: string; last_seen_on: string | null }[];
   linkedin: string | null;
+  /** Why the recipient policy allows this address; "rejected" ones are never shown. */
+  basis: "posting" | "company_page" | "hunter" | "rejected";
+  /** A recruiter, HR or talent person, or a published hiring inbox. */
+  hiring: boolean;
 }
 
 export interface ContactsOut { domain: string | null; hunter_enabled: boolean; contacts: Contact[] }

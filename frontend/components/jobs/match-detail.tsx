@@ -10,6 +10,7 @@ import { AgentAvatar } from "@/components/agents/agent-avatar";
 import { ResumeDiff } from "@/components/approvals/resume-diff";
 import { ReferralDialog } from "@/components/jobs/referral-dialog";
 import { ApplyDialog } from "@/components/jobs/apply-dialog";
+import { CareerLink } from "@/components/jobs/apply-targets";
 import { QualityGate } from "@/components/jobs/quality-gate";
 import { MatchRow, SkillChips, STAGE_META } from "@/components/match-row";
 import { RecipientCard } from "@/components/recipient-card";
@@ -207,6 +208,7 @@ export function MatchDetail({ id, compact = false }: { id: string; compact?: boo
             </Button>
             <ReferralDialog key={m.id} m={m} />
             <ApplyDialog m={m} open={applyOpen} onOpenChange={setApplyOpen} />
+            {job.legit_status !== "suspicious" && <CareerLink job={job} className="h-11 w-full md:h-9" />}
             {job.url && (
               <a href={job.url} target="_blank" rel="noreferrer" className="text-center text-[12.5px] text-text-3 hover:text-text">
                 View posting only
@@ -367,7 +369,7 @@ export function MatchDetail({ id, compact = false }: { id: string; compact?: boo
                     <RecipientField
                       value={to}
                       onChange={setTo}
-                      found={job.recruiter_email}
+                      found={job.public_recruiter_email}
                       disabled={draft.status === "sent"}
                       onCommit={() => to.trim() !== (draft.to_email ?? "") && editDraft.mutate({ id: draft.id, to_email: to.trim() })}
                     />

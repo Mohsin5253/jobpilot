@@ -1,10 +1,11 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, FileText, Mail, Send, ShieldAlert, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { CareerLink, RecruiterEmails } from "@/components/jobs/apply-targets";
 import { GmailIcon } from "@/components/send-actions";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -15,7 +16,7 @@ import { api } from "@/lib/api";
 import type { AtsCompare } from "@/lib/ats-types";
 import { gmailUrl, reserveTab, sendTo } from "@/lib/compose";
 import { useApply, useMailAccount, usePrepare, useSendApplication } from "@/lib/queries";
-import type { Contact, ContactsOut, MatchDetail } from "@/lib/types";
+import type { Contact, MatchDetail } from "@/lib/types";
 
 /**
  * Apply = one confirmation that sends the tailored resume (PDF attached) and the drafted email to the company's
@@ -32,38 +33,13 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
   const prepare = usePrepare();
   const markApplied = useApply();
   const [to, setTo] = useState("");
-  const careerUrl = [...job.apply_links.filter((link) => link.direct).map((link) => link.url), job.url]
-    .find((url) => /^https?:\/\//i.test(url));
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
-  const lookup = useMutation({
-    mutationFn: () => api.post<ContactsOut>(`/matches/${m.id}/contacts/find`),
-  });
-  const recruiters = lookup.data?.contacts.filter(
-    (contact) => contact.source === "posting" || contact.department === "hr" ||
-      /\b(recruit(?:er|ing|ment)|talent acquisition|human resources|people operations|hr)\b/i.test(contact.position) ||
-      /^(careers?|jobs?|hiring|recruit\w*|talent\w*|hr|people|internships?|campus|joinus|join|apply|resumes?|cv)(?:[._-][^@]+)?@/i.test(contact.email),
-  );
-  const recruiterLookup = (
-    <div className="space-y-2">
-      <Button size="sm" onClick={() => lookup.mutate()} loading={lookup.isPending}>Find recruiter email</Button>
-      {lookup.isError && <p role="alert" className="text-[13px]">{lookup.error.message}</p>}
-      {recruiters?.length === 0 && <p className="text-[13px]">No public recruiter or hiring email found for this job.</p>}
-      {recruiters?.map((contact) => (
-        <div key={contact.id} className="flex flex-wrap items-center justify-between gap-2 break-all text-[13px]">
-          <span>
-            {[contact.first_name, contact.last_name].filter(Boolean).join(" ")} {contact.email}
-            <span className="block text-text-3">{contact.source === "posting" ? "Listed on the posting" : contact.source === "website" ? "Listed on the company site" : "Verified from public sources"}</span>
-          </span>
-          {draft?.status === "pending" && (
-            <Button size="sm" onClick={() => { setSelectedContact(contact); setTo(contact.email); }}>
-              Use this email
-            </Button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-  useEffect(() => setTo(draft?.to_email || job.recruiter_email || ""), [draft?.id, draft?.to_email, job.recruiter_email]);
+  const pickEmail = (email: string, contact: Contact | null) => {
+    setSelectedContact(contact);
+    setTo(email);
+  };
+  const recruiterEmails = <RecruiterEmails matchId={m.id} job={job} enabled={open} onUse={draft?.status === "pending" ? pickEmail : undefined} />;
+  useEffect(() => setTo(draft?.to_email || job.public_recruiter_email || ""), [draft?.id, draft?.to_email, job.public_recruiter_email]);
 
   const scam = job.legit_status === "suspicious";
   const validTo = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.trim());
@@ -79,6 +55,17 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title={`Apply to ${job.company}`} description={job.title} className="max-h-[90dvh] max-w-[560px] overflow-y-auto">
+        {!scam && job.apply_url && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3">
+            <CareerLink job={job} />
+            {!sent && ["found", "shortlisted"].includes(m.stage) && (
+              <Button size="sm" onClick={() => markApplied.mutate(m.id)} loading={markApplied.isPending}>
+                I submitted my application
+              </Button>
+            )}
+            <p className="w-full text-[12px] text-text-3">Opens in a new tab. You submit the form yourself; JobPilot never submits for you.</p>
+          </div>
+        )}
         {scam ? (
           <p className="flex gap-2 text-[13.5px] text-[var(--error)]">
             <ShieldAlert className="size-4 shrink-0" /> This posting was flagged as a likely scam. JobPilot won't send anything to it.
@@ -92,7 +79,7 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
           </div>
         ) : !draft ? (
           <div className="space-y-3 text-[13.5px] text-text-2">
-            {recruiterLookup}
+            {recruiterEmails}
             <p>To apply by email, JobPilot first tailors your resume to this job and drafts a short email to the recruiter. You can review both before sending.</p>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => prepare.mutate(m.id)} loading={prepare.isPending}>
@@ -123,8 +110,8 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
                 </div>
               )}
             </div>
-            {recruiterLookup}
-            <Field label="To (recruiter or HR)" hint={job.recruiter_email && to !== job.recruiter_email ? `Found on the posting: ${job.recruiter_email}` : "Only public business contacts. Check it's right."}>
+            {recruiterEmails}
+            <Field label="To (recruiter or HR)" hint="Only public business contacts. Pick one above, or type an address you know is right.">
               <Input type="email" value={to} onChange={(e) => { setSelectedContact(null); setTo(e.target.value); }} readOnly={draft.status === "approved"} placeholder="hr@company.com" />
             </Field>
             <div className="rounded-[var(--radius-card)] border border-border p-3">
@@ -163,18 +150,6 @@ export function ApplyDialog({ m, open, onOpenChange }: { m: MatchDetail; open: b
               </div>
             )}
             <p className="text-[12px] text-text-3">Nothing is sent until you press Send. One follow-up at most, after 7 days, and only if you approve it.</p>
-          </div>
-        )}
-        {!scam && job.link_status !== "dead" && careerUrl && (
-          <div className="flex flex-wrap gap-2 border-t border-border pt-3">
-            <a href={careerUrl} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: "secondary" })}>
-              {job.apply_links.some((link) => link.direct && link.url === careerUrl) ? "Apply on company career page" : "Open job listing"} <ArrowUpRight />
-            </a>
-            {!sent && ["found", "shortlisted"].includes(m.stage) && (
-              <Button size="sm" onClick={() => markApplied.mutate(m.id)} loading={markApplied.isPending}>
-                I submitted my application
-              </Button>
-            )}
           </div>
         )}
       </DialogContent>

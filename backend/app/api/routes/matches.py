@@ -12,6 +12,7 @@ from app.config import settings
 from app.models import CompanyContact, DraftStatus, Job, JobMatch, OutreachDraft, Profile, ProofLink, Stage, TailoredResume
 from app.llm import CallContext
 from app.schemas import BulletDecision, ContactOut, ContactsOut, DraftOut, JobOut, MatchDetail, MatchOut, MatchPage, MatchUpdate, Preferences, ResumeData, RunOut, TailoredOut
+from app.safety.recipients import contact_ok
 from app.services.contacts import find_contacts, rank
 from app.services import resume_doc
 from app.services.match_visibility import visible_match
@@ -88,7 +89,7 @@ async def list_matches(
     if not include_closed:
         prefs = (await session.execute(select(Profile.preferences).where(Profile.user_id == user.id))).scalar_one_or_none() or {}
         max_age = int(prefs.get("max_age_days") or Preferences.model_fields["max_age_days"].default)
-        base = base.where(visible_match(datetime.now(UTC), max_age))
+        base = base.where(visible_match(datetime.now(UTC), max_age, stage))
 
     total = (await session.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     order = {
@@ -305,7 +306,9 @@ async def contacts(match_id: uuid.UUID, user: UserDep, session: SessionDep) -> C
     rows = (await session.execute(select(CompanyContact).where(CompanyContact.domain == domain))).scalars().all() if domain else []
     if not rows and m.job.recruiter_email:
         rows = (await session.execute(select(CompanyContact).where(CompanyContact.email == m.job.recruiter_email.lower()))).scalars().all()
-    return ContactsOut(domain=domain, hunter_enabled=bool(settings.hunter_api_key), contacts=[ContactOut.model_validate(c) for c in rank(list(rows), m.job)])
+    # The same recipient policy as a live lookup: nothing the policy would refuse is ever offered as a recipient.
+    allowed = [c for c in rows if contact_ok(c.email, c.source, domain or c.domain, c.verification, c.confidence, c.sources).allowed]
+    return ContactsOut(domain=domain, hunter_enabled=bool(settings.hunter_api_key), contacts=[ContactOut.model_validate(c) for c in rank(allowed, m.job)])
 
 
 @router.post("/{match_id}/contacts/find", response_model=ContactsOut)

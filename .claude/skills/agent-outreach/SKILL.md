@@ -21,6 +21,15 @@ After the Tailor. Reads `tailored_ids`; returns `draft_ids`. Only `safe_job()` p
    `automate` and approves that exact address in the app before a referral email is prepared and sent.
 4. Every draft is `pending` when created.
 
+## What Apply now shows (no agent, no sending)
+- **Recruiter email**: `JobOut.public_recruiter_email` (the posting's own address, only if `usable_posting_email` and
+  `recipient_ok` pass) plus `GET /matches/{id}/contacts`, which returns cached contacts the recipient policy allows,
+  each with `basis` (posting, company_page, hunter) and its cited source pages. `hiring` marks recruiters and hiring
+  inboxes. "Find recruiter email" is the live lookup (`POST /matches/{id}/contacts/find`). Nothing is ever guessed.
+- **Career page**: `JobOut.apply_url` / `apply_kind` from `services/apply_options.pick_apply_link`: the company's own
+  direct link, then its hosted board (Greenhouse, Lever, Ashby...), then a listing. LinkedIn, Indeed, Naukri and the
+  other job boards are only ever "Open job listing". The student opens it; JobPilot never submits an application.
+
 ## Hard rules
 - Nothing leaves without approval (Dispatch sends only approved drafts).
 - Same guard as the Tailor: an email naming a tool the student never used is discarded for the template

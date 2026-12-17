@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 
 # ---------- Resume ----------
 
@@ -241,6 +241,40 @@ class JobOut(BaseModel):
     ghost_reasons: list[str] = Field(default_factory=list)
     legit_status: str | None = None
     legit_reasons: list[str] = Field(default_factory=list)
+    company_domain: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def apply_url(self) -> str | None:
+        """The page to apply on: the company's own career page or board when known (never for a closed posting)."""
+        return self._apply()[0]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def apply_kind(self) -> Literal["company", "ats", "listing", "none"]:
+        """company: the employer's own domain · ats: its hosted job board · listing: a job board's page · none."""
+        return self._apply()[1]  # type: ignore[return-value]
+
+    def _apply(self) -> tuple[str | None, str]:
+        from app.services.apply_options import pick_apply_link
+
+        if self.link_status == "dead":
+            return None, "none"
+        return pick_apply_link(self.url, self.apply_links)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def public_recruiter_email(self) -> str | None:
+        """The posting's recruiter address only when it is fit to show and to write to: not an accommodations, fraud-report
+        or no-reply inbox, not free mail or a lookalike, and on the company's own domain when that is known."""
+        from app.safety.recipients import recipient_ok
+        from app.services.contacts import usable_posting_email
+
+        email = (self.recruiter_email or "").strip().lower()
+        if not usable_posting_email(email):
+            return None
+        verdict = recipient_ok(email, job_recruiter_email=email, job_url=self.url, company_domain=self.company_domain)
+        return email if verdict.allowed else None
 
 
 class TailoredBullet(BaseModel):
@@ -286,6 +320,27 @@ class ContactOut(BaseModel):
     verification: str
     sources: list[ContactSource]
     linkedin: str | None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def basis(self) -> str:
+        """Why this address may be offered: posting | company_page | hunter, or rejected (never shown as a recipient)."""
+        from app.safety.recipients import contact_ok
+
+        return contact_ok(self.email, self.source, self.domain, self.verification, self.confidence, [s.model_dump() for s in self.sources]).basis
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def hiring(self) -> bool:
+        """A recruiter, HR or talent person, or a published hiring inbox (careers@, jobs@...), as opposed to an engineer or founder."""
+        import re
+
+        from app.services.contacts import HIRING_LOCAL
+
+        role = r"\b(recruit(?:er|ing|ment)|talent acquisition|human resources|people operations|hr)\b"
+        return bool(
+            self.source == "posting" or self.department == "hr" or re.search(role, self.position, re.I) or HIRING_LOCAL.match(self.email.split("@", 1)[0])
+        )
 
 
 class ContactsOut(BaseModel):

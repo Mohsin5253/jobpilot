@@ -129,7 +129,7 @@ export default function JobsPage() {
     save.mutate({ preferences }, { onSuccess: () => {
       setQ("");
       setStage("all");
-      setSort("recent");
+      setSort("posted");
       setMinScore(0);
       setRemoteOnly(false);
       setTrack("all");
@@ -137,6 +137,10 @@ export default function JobsPage() {
     } });
   }
 
+  // Applied, interviewing and skipped jobs stay listed after the posting closes; only the New list is all open postings.
+  const openOnly = stage === "new";
+  const days = profile?.preferences.max_age_days ?? 14;
+  const canWiden = !!profile && days < 90;
   const filtered = !!(q || minScore || stage !== "all" || remoteOnly || track !== "all");
   const active = [stage !== "all", track !== "all", minScore > 0, remoteOnly].filter(Boolean).length;
   const reset = () => (setQ(""), setStage("all"), setMinScore(0), setRemoteOnly(false), setTrack("all"));
@@ -181,7 +185,7 @@ export default function JobsPage() {
     <div>
       <PageHeader
         title="Matches"
-        description={data ? `${data.total} live jobs scored against your resume. Updates every minute.` : "Every job Scout found, scored and explained."}
+        description={data ? `${data.total} ${openOnly ? "live jobs" : "jobs"} scored against your resume${openOnly ? ` · last ${days} days` : ""}. Updates every minute.` : "Every job Scout found, scored and explained."}
         action={<RunButton />}
       />
 
@@ -243,7 +247,25 @@ export default function JobsPage() {
                     }
                   />
                 ) : (
-                  <EmptyState agent="scout" action={<RunButton />} />
+                  <EmptyState
+                    agent="scout"
+                    description={`No open jobs within your last ${days} days. Postings a board stops listing are hidden as closed.`}
+                    action={
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <RunButton />
+                        {canWiden && profile && (
+                          <Button
+                            variant="secondary"
+                            disabled={isActive(run)}
+                            loading={save.isPending || search.isPending}
+                            onClick={() => save.mutate({ preferences: { ...profile.preferences, max_age_days: 90 } }, { onSuccess: () => search.mutate() })}
+                          >
+                            Widen to 90 days and search
+                          </Button>
+                        )}
+                      </div>
+                    }
+                  />
                 )}
               </Card>
             ) : (
